@@ -12646,7 +12646,7 @@ draw();
 
   let coins = CONFIG.demoCoins, credit = 0;
   let bet = 10, allIn = false, chain = 0, wins = 0, phase = 'idle', paused = false; // idle | guess | reveal
-  let cur = null, ladder = [];
+  let cur = null, ladder = [], deck = [];
   let ready = !embedded, casinoOn = true, busy = false, known = 0;
   const send = (type, extra = {}) => { try { parent.postMessage(Object.assign({ source: 'chatter-game', type }, extra), '*'); } catch (e) {} };
   // 実績（Chatter の中で遊んでいるときだけアプリに送る。同じものは開いている間に1回だけ）
@@ -12656,10 +12656,13 @@ draw();
   function adopt(m) { credit = Math.max(0, credit + m - known); known = m; }
 
   const rtp = () => RTP[CONFIG.setting] ?? RTP[2];
-  const pHigh = (r) => (13 - r) / 13;  // r：1〜13
-  const pLow = (r) => (r - 1) / 13;
+  // 1回のゲーム（DEAL〜負け・回収）の間は、52枚の山から引いたカードを戻さない（同じカードは出ない）
+  const share = (f) => (deck.length ? deck.filter(f).length / deck.length : 0);
+  const pHigh = (r) => share((c) => c.r > r);  // r：1〜13。山に残っているカードで数える
+  const pLow = (r) => share((c) => c.r < r);
   const multOf = (p) => (p > 0 ? Math.floor((rtp() / p) * 100) / 100 : 0);
-  const drawCard = () => ({ r: 1 + Math.floor(Math.random() * 13), s: Math.floor(Math.random() * 4) });
+  function newDeck() { deck = []; for (let r = 1; r <= 13; r++) for (let s = 0; s < 4; s++) deck.push({ r, s }); }
+  const drawCard = () => deck.splice(Math.floor(Math.random() * deck.length), 1)[0];
 
   function setMsg(t, cls) { $('msg').textContent = t; $('msg').className = 'msg' + (cls ? ' ' + cls : ''); }
   $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>';
@@ -12717,6 +12720,7 @@ draw();
     if (credit < bet) { setMsg(credit >= 1 ? `メダルが足りません（手元 ${fmt(credit)}枚）。賭ける枚数を下げるか、メダルを借りてください` : 'メダルがありません。「メダルを借りる」から', 'warn'); return; }
     credit -= bet; report();
     chain = bet; wins = 0; ladder = [];
+    newDeck();
     cur = drawCard();
     paintCard($('cardB'), null);
     const a = $('cardA');
@@ -14373,7 +14377,7 @@ draw();
     <div class="zawa" id="zawa" aria-hidden="true"></div>
     <div class="title-row"><div class="title">沼<small>3段クルーン</small></div><div class="state" id="stateInfo">-</div></div>
     <div class="pot">
-      <div><label>いま当たればもらえる額（銀行の8割）</label><b class="num" id="potVal">-</b><small class="num" id="potNote">-</small></div>
+      <div><label>いま当たればもらえる額</label><b class="num" id="potVal">-</b><small class="num" id="potNote">-</small></div>
       <div class="odds"><label>大当たり確率</label><b class="num" id="oddsVal">-</b><small id="oddsNote">1玉あたり</small></div>
     </div>
     <div class="board-wrap"><canvas class="board" id="board"></canvas>
@@ -14421,7 +14425,7 @@ draw();
       <li>専用コイン1枚＝Chatterコイン1,000枚＝100玉。1発で1玉（10コイン）を打ちます。</li>
       <li>打った玉のおよそ4分の1がクルーンに入ります。強さが強いほどクルーンに入りやすく、そのぶん1段目の当たり穴は狭くなります（1段目を突破する割合は同じ）。</li>
       <li>1段目（8穴）を突破すると +3玉、2段目（12穴）を突破すると +30玉。</li>
-      <li>3段目（16穴）の当たり穴に落ちれば「沼・完全攻略」。銀行に貯まったコインの8割を専用コインで受け取ります（1回 2,000枚まで）。</li>
+      <li>3段目（16穴）の当たり穴に落ちれば「沼・完全攻略」。画面の「いま当たればもらえる額」を専用コインで受け取ります（1回 2,000枚まで）。</li>
       <li>大当たりの確率は、払い額が大きいほど低くなります。払い戻し率はどの設定でも100%未満で、平均ではかならず負けます。ごくまれに大当たりを引いた人だけが勝ちます。</li>
       <li>沼が開くのは、前の大当たりから3,000玉以上を負けて銀行に入れたあとで、1日1回までです。銀行の払いが10枚に満たないときは、当たっても払い出しはありません。</li>
       <li>「精算する」で、100玉ごとに1,000コインに戻せます（100玉未満の端数は手元に残ります）。カジノのお休み中も精算はできます。</li>
@@ -18817,7 +18821,7 @@ draw();
       { id: "mines", name: "マインズ", emoji: "💎", desc: "💣を避けて💎を開けるほど高倍率", bg: "from-violet-500 to-purple-700" },
       { id: "poker", name: "ポーカー", emoji: "♠️", desc: "役をそろえるビデオポーカー", bg: "from-red-500 to-rose-700" },
       { id: "chinchiro", name: "チンチロ", emoji: "🎲", desc: "どんぶりに3つのサイコロ。専用コインで親と勝負", bg: "from-neutral-800 to-red-700" },
-      { id: "numa", name: "沼パチンコ", emoji: "🌀", desc: "3段クルーンを越えて、銀行の8割を持っていけ", bg: "from-neutral-900 to-amber-600" },
+      { id: "numa", name: "沼パチンコ", emoji: "🌀", desc: "3段クルーンを越えて、沼の底の大金をつかみ取れ", bg: "from-neutral-900 to-amber-600" },
     ];
     const casinoById = (id) => CASINO_GAMES.find((g) => g.id === id) || null;
     const isCasino = (id) => !!casinoById(id);
