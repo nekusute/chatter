@@ -12487,12 +12487,13 @@ draw();
   .chip.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border: 2px dashed #7c2d12; }
   .chip:disabled:not(.active) { opacity: 0.35; }
 
-  .guess { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .guess { display: grid; grid-template-columns: 1fr 0.8fr 1fr; gap: 8px; }
   .gbtn { position: relative; height: clamp(50px, 7.6vh, 60px); border-radius: 16px; font-size: 16px; font-weight: 900; line-height: 1.1; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: transform 0.08s, filter 0.15s; }
   .gbtn small { font-size: 11px; font-weight: 800; opacity: 0.9; }
   .gbtn .key { position: absolute; top: 5px; right: 8px; font-size: 9px; opacity: 0.6; }
   .gbtn.high { background: linear-gradient(180deg, #fb7185, #be123c); box-shadow: 0 4px 0 #881337; }
   .gbtn.low { background: linear-gradient(180deg, #60a5fa, #1d4ed8); box-shadow: 0 4px 0 #1e3a8a; }
+  .gbtn.even { background: linear-gradient(180deg, #fbbf24, #d97706); box-shadow: 0 4px 0 #92400e; }
   .gbtn:active:not(:disabled) { transform: translateY(3px); }
   .gbtn:disabled { filter: grayscale(0.8) brightness(0.55); }
   .main-btn { position: relative; height: 46px; border-radius: 14px; font-size: 15px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; box-shadow: 0 4px 0 #92400e; }
@@ -12600,6 +12601,7 @@ draw();
     <div class="chips" id="chips"></div>
     <div class="guess">
       <button class="gbtn high" id="highBtn" type="button" disabled>HIGH ▲<small id="multHigh">-</small><span class="key">W</span></button>
+      <button class="gbtn even" id="evenBtn" type="button" disabled>EVEN ＝<small id="multEven">-</small><span class="key">E</span></button>
       <button class="gbtn low" id="lowBtn" type="button" disabled>LOW ▼<small id="multLow">-</small><span class="key">S</span></button>
     </div>
     <button class="main-btn" id="mainBtn" type="button">DEAL<span class="key">D</span></button>
@@ -12610,7 +12612,7 @@ draw();
     <button class="medal-btn lend" id="lendBtn" type="button"><span class="ico">🎰</span><span><b>メダルを借りる</b><small id="lendNote">50枚 / 500コイン</small></span></button>
     <button class="medal-btn" id="cashBtn" type="button"><span class="ico">💰</span><span><b>精算する</b><small id="cashNote">コインに戻す</small></span></button>
   </footer>
-  <p class="hint">W：HIGH　｜　S：LOW　｜　D：DEAL・回収</p>
+  <p class="hint">W：HIGH　｜　S：LOW　｜　E：EVEN　｜　D：DEAL・回収</p>
 </div>
 
 <div class="modal" id="helpModal" hidden>
@@ -12618,7 +12620,8 @@ draw();
     <h2 id="helpTitle">遊び方</h2>
     <ul class="notes">
       <li>賭けるメダルを選んで DEAL。次のカードが今のカードより大きい（HIGH）か小さい（LOW）かを当てます。</li>
-      <li>強さは A（1）が一番小さく、K（13）が一番大きい。同じ数字は負けです。マークは関係ありません。</li>
+      <li>強さは A（1）が一番小さく、K（13）が一番大きい。HIGH・LOW では同じ数字は負けです。マークは関係ありません。</li>
+      <li>EVEN（＝）は、次のカードが今と同じ数字なら当たりで 10倍。たまに今とまったく同じカードが出ます。</li>
       <li>当たる見込みが低いほど倍率が高くなります（ボタンに表示）。1回当てるごとに「回収」でクレジットに入れられます。</li>
       <li>続けられるのは <b id="maxNote">12</b> 連勝まで。毎回 52枚のトランプからランダムに引きます。端数は回収のときに切り捨てます。</li>
       <li>ほかの画面に移ると、当たっている分は自動で回収します。</li>
@@ -12658,11 +12661,17 @@ draw();
   const rtp = () => RTP[CONFIG.setting] ?? RTP[2];
   // 1回のゲーム（DEAL〜負け・回収）の間は、52枚の山から引いたカードを戻さない（同じカードは出ない）
   const share = (f) => (deck.length ? deck.filter(f).length / deck.length : 0);
-  const pHigh = (r) => share((c) => c.r > r);  // r：1〜13。山に残っているカードで数える
-  const pLow = (r) => share((c) => c.r < r);
+  // EVEN：次のカードが同じ数字なら 10倍。山から同じ数字を引く分に加えて、たまに今とまったく同じカードが出る。
+  // その確率 qSame は、同じ数字になる確率がちょうど「払い戻し率 ÷ 10」になるように決める（HIGH・LOW の倍率もこれを引いた確率で出す）
+  const EVEN_MULT = 10;
+  const qSame = (r) => { const t = share((c) => c.r === r), goal = rtp() / EVEN_MULT; return t >= goal || t >= 1 ? 0 : (goal - t) / (1 - t); };
+  const pHigh = (r) => (1 - qSame(r)) * share((c) => c.r > r);  // r：1〜13。山に残っているカードで数える
+  const pLow = (r) => (1 - qSame(r)) * share((c) => c.r < r);
+  const pEven = (r) => { const q = qSame(r); return q + (1 - q) * share((c) => c.r === r); };
   const multOf = (p) => (p > 0 ? Math.floor((rtp() / p) * 100) / 100 : 0);
   function newDeck() { deck = []; for (let r = 1; r <= 13; r++) for (let s = 0; s < 4; s++) deck.push({ r, s }); }
   const drawCard = () => deck.splice(Math.floor(Math.random() * deck.length), 1)[0];
+  const drawNext = () => (Math.random() < qSame(cur.r) ? { r: cur.r, s: cur.s } : drawCard()); // まったく同じカードは山から減らさない
 
   function setMsg(t, cls) { $('msg').textContent = t; $('msg').className = 'msg' + (cls ? ' ' + cls : ''); }
   $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>';
@@ -12692,9 +12701,11 @@ draw();
     const canPlay = ready && !busy && casinoOn;
     chipEls.forEach((c) => { const all = c.dataset.bet === 'all', b = +c.dataset.bet; c.classList.toggle('active', all ? allIn : !allIn && b === bet); c.disabled = round || !canPlay || (all ? credit < 1 : b > credit); });
     const guessing = phase === 'guess' && !busy;
-    const ph = cur ? pHigh(cur.r) : 0, pl = cur ? pLow(cur.r) : 0;
+    const ph = cur ? pHigh(cur.r) : 0, pl = cur ? pLow(cur.r) : 0, pe = cur ? pEven(cur.r) : 0;
     $('highBtn').disabled = !guessing || ph === 0;
     $('lowBtn').disabled = !guessing || pl === 0;
+    $('evenBtn').disabled = !guessing || pe === 0;
+    $('multEven').textContent = cur && phase === 'guess' ? (pe ? `×${EVEN_MULT}（${Math.round(pe * 100)}%）` : '—') : '-';
     $('multHigh').textContent = cur && phase === 'guess' ? (ph ? `×${multOf(ph).toFixed(2)}（${Math.round(ph * 100)}%）` : '—') : '-';
     $('multLow').textContent = cur && phase === 'guess' ? (pl ? `×${multOf(pl).toFixed(2)}（${Math.round(pl * 100)}%）` : '—') : '-';
     const mb = $('mainBtn');
@@ -12734,18 +12745,19 @@ draw();
 
   function guess(dir) {
     if (phase !== 'guess' || busy) return;
-    const p = dir === 'high' ? pHigh(cur.r) : pLow(cur.r);
+    const even = dir === 'even';
+    const p = even ? pEven(cur.r) : dir === 'high' ? pHigh(cur.r) : pLow(cur.r);
     if (!p) return;
-    const m = multOf(p);
+    const m = even ? EVEN_MULT : multOf(p);
     phase = 'reveal';
-    const next = drawCard();
+    const next = drawNext();
     const b = $('cardB');
     paintCard(b, next, { down: true });
     requestAnimationFrame(() => requestAnimationFrame(() => b.classList.remove('down')));
     sfx.card();
     update();
     setTimeout(() => {
-      const ok = dir === 'high' ? next.r > cur.r : next.r < cur.r;
+      const ok = even ? next.r === cur.r : dir === 'high' ? next.r > cur.r : next.r < cur.r;
       if (ok) {
         wins++;
         [3, 5, 8, 12].forEach((n) => { if (wins >= n) achieve(`hl-win${n}`); });
@@ -12754,6 +12766,7 @@ draw();
         b.classList.add('win');
         sfx.win();
         burst(innerWidth / 2, innerHeight * 0.3, 12 + wins * 3);
+        if (even) setMsg(next.s === cur.s ? 'まったく同じカード！ EVEN 10倍！' : '同じ数字！ EVEN 10倍！', 'win');
         setTimeout(() => {
           if (wins >= MAX_WINS) { phase = 'guess'; setMsg(`${MAX_WINS}連勝！ 自動で回収します`, 'win'); take(); return; }
           cur = next;
@@ -12765,11 +12778,12 @@ draw();
           update();
         }, 650);
       } else {
-        ladder.push({ t: next.r === cur.r ? '同じ' : '×', cls: 'l' });
-        if (next.r === cur.r) achieve('hl-tie');
+        const tie = !even && next.r === cur.r;
+        ladder.push({ t: tie ? '同じ' : '×', cls: 'l' });
+        if (tie) achieve('hl-tie');
         b.classList.add('lose');
         sfx.lose();
-        setMsg(next.r === cur.r ? '同じ数字… 負けです' : wins ? `はずれ… ${wins}連勝で終了` : 'はずれ…', 'warn');
+        setMsg(tie ? '同じ数字… 負けです' : wins ? `はずれ… ${wins}連勝で終了` : 'はずれ…', 'warn');
         chain = 0; wins = 0; phase = 'idle';
       }
       update();
@@ -12853,6 +12867,7 @@ draw();
   chipEls.forEach((c) => c.addEventListener('click', () => { if (phase === 'idle') { allIn = c.dataset.bet === 'all'; if (!allIn) bet = +c.dataset.bet; update(); } }));
   $('highBtn').addEventListener('click', () => guess('high'));
   $('lowBtn').addEventListener('click', () => guess('low'));
+  $('evenBtn').addEventListener('click', () => guess('even'));
   $('mainBtn').addEventListener('click', () => (phase === 'guess' ? take() : deal()));
   $('lendBtn').addEventListener('click', openLend);
   // ---------- まとめて借りる（「メダルを借りる」を押すと枚数を選ぶ。数字キー 1〜5 でも選べる。Esc・外側で閉じる） ----------
@@ -12899,6 +12914,7 @@ draw();
     if (!modal.hidden || e.repeat) return;
     if (e.code === 'KeyW') { e.preventDefault(); guess('high'); }
     else if (e.code === 'KeyS') { e.preventDefault(); guess('low'); }
+    else if (e.code === 'KeyE') { e.preventDefault(); guess('even'); }
     else if (e.code === 'KeyD') { e.preventDefault(); if (phase === 'guess') take(); else deal(); }
   });
 
@@ -18790,13 +18806,13 @@ draw();
       { id: "breakout", name: "ブロック崩し", emoji: "🧱", desc: "パドルでボールを打ち返してブロックを全部壊そう", bg: "from-sky-300 to-indigo-500",
         coinUnit: 1000, tiers: [2000, 10000, 30000, 80000, 200000, 500000] },
       { id: "snake", name: "ヘビゲーム", emoji: "🐍", desc: "りんごを食べて長く伸びよう。壁と自分にぶつかったら終わり", bg: "from-green-300 to-emerald-600",
-        coinUnit: 100, tiers: [300, 1500, 5000, 12000, 30000, 80000] },
+        coinUnit: 100, coinStep: 10, coinMaxSteps: 500, tiers: [300, 1500, 5000, 12000, 30000, 80000] },
       { id: "puyo", name: "ぷにぷにパズル", emoji: "🍓", desc: "同じ色を4つつなげて消そう。れんさで高得点", bg: "from-pink-200 to-rose-400",
         coinUnit: 2000, tiers: [3000, 15000, 50000, 120000, 300000, 800000] },
       { id: "blocks", name: "落ちものパズル", emoji: "🟦", desc: "落ちてくるブロックを並べて、横一列そろえて消そう", bg: "from-cyan-300 to-blue-600",
         coinUnit: 2000, tiers: [3000, 15000, 50000, 120000, 300000, 800000] },
       { id: "stack", name: "スタックタワー", emoji: "🏗️", desc: "動くブロックをタイミングよく止めて、高く積み上げよう", bg: "from-sky-400 to-indigo-600",
-        coinUnit: 10, tiers: [30, 150, 500, 1500, 4000, 10000] },
+        coinUnit: 10, coinStep: 1, coinMaxSteps: 500, tiers: [30, 150, 500, 1500, 4000, 10000] },
     ];
     // アイコンの枠（users/{id}.frame。firestore.rules の frameEarned と合わせる）
     const FRAMES = [
@@ -19461,10 +19477,16 @@ draw();
     // Chatterコイン（users/{id}/wallet/main = { coins, pulls, decos: { デコID: 持っている数 }, lastGame, updatedAt }。本人だけが読める）。
     // ゲームを1回遊び終えるたびに、そのゲームの coinUnit 点ごとに100コイン（1回で最大 COIN_MAX_STEPS 回分）。
     // スコアの記録と同じ書き込みで足す（firestore.rules の coinsFor と合わせる）
+    // coinStep・coinMaxSteps があるゲームは、実際の計算だけそちらを使う（表示する説明は coinUnit のまま）。
+    //   ヘビゲーム：りんご1つ＝10点 → 10点ごとに100コイン（最大500回分＝以前と同じ5000点まで）
+    //   スタックタワー：1段＝1点 → 1段ごとに100コイン（最大500回分＝以前と同じ500段まで）
     // ============================================================
     const COIN_PER_STEP = 100;
     const COIN_MAX_STEPS = 50;
-    const coinAward = (gameId, score) => COIN_PER_STEP * Math.min(Math.floor(score / (gameById(gameId)?.coinUnit || Infinity)), COIN_MAX_STEPS);
+    const coinAward = (gameId, score) => {
+      const g = gameById(gameId);
+      return COIN_PER_STEP * Math.min(Math.floor(score / (g?.coinStep || g?.coinUnit || Infinity)), g?.coinMaxSteps || COIN_MAX_STEPS);
+    };
     const walletCoins = () => state.wallet?.coins || 0;
     const walletDecos = () => state.wallet?.decos || {};
     // 管理者の全体配布（wallet/main の grant）が届いたら、アップデートの通知と同じ形でお知らせを出す。
@@ -21251,6 +21273,7 @@ draw();
       highlow: [
         { id: "high", label: "HIGH", keys: ["KeyW"] },
         { id: "low", label: "LOW", keys: ["KeyS"] },
+        { id: "even", label: "EVEN（同じ数字）", keys: ["KeyE"] },
         { id: "deal", label: "DEAL・回収", keys: ["KeyD"] },
       ],
       cointoss: [
