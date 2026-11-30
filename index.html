@@ -17984,6 +17984,8 @@ draw();
       else store.set(ACCENT_KEY, hex);
       applyAccent(hex === ACCENT_DEFAULT ? null : hex);
       renderAccentControls({ fromInput });
+      // 隠し実績「コーヒーブレイク」：テーマカラーを #c0ffee にする
+      if (hex === "#c0ffee") unlockAchievement("theme", "coffee-break");
     }
 
     function renderAccentControls({ fromInput = false } = {}) {
@@ -19376,6 +19378,8 @@ draw();
       // 隠し実績（hidden：解除するまで名前と条件を「？？？」にする。実績の一覧の「隠し」のタブに出す。game はゲーム以外の ID）
       // shop-master：ショップの商品（SHOP_ITEMS）をすべて買うと解除（firestore.rules でも wallet/main の items の数を確かめる）
       { id: "shop-master", game: "shop", name: "買い物の達人", desc: "ショップの商品をすべて購入した", hidden: true },
+      // coffee-break：設定のテーマカラーを #c0ffee にすると解除
+      { id: "coffee-break", game: "theme", name: "コーヒーブレイク", desc: "設定のテーマカラーを #c0ffee にした", hidden: true },
     ];
     const ACH_SECRET = "secret"; // 実績の一覧の「隠し」のタブ
     const ACH_CASINO = "casino"; // 実績の一覧の「カジノ」のタブ（カジノの9つのゲームをまとめる）
@@ -19389,6 +19393,7 @@ draw();
           // 読み込む前に届いた実績を記録する
           const queued = achievementsQueued.splice(0);
           queued.forEach(([g, id]) => unlockAchievement(g, id));
+          claimHiddenAchRewards(); // 隠し実績の報酬（100,000コイン）を自動で受け取る
           if (state.tab === "games") renderSidebar();
           if (achView) renderAchievements();
         },
@@ -19407,7 +19412,7 @@ draw();
       const me = state.me;
       try {
         await setDoc(doc(db, "users", me.id, "achievements", id), { at: serverTimestamp() });
-        if (state.me === me) toast(`🏅 実績「${a.name}」を解除しました！（${a.desc}）${a.game === ACH_CASINO ? ` 実績画面でメダル ${ACH_MEDALS}枚を受け取れます` : ""}`);
+        if (state.me === me) toast(`🏅 実績「${a.name}」を解除しました！（${a.desc}）${a.game === ACH_CASINO ? ` 実績画面でメダル ${ACH_MEDALS}枚を受け取れます` : ""}${a.hidden ? ` 報酬として ${HIDDEN_ACH_COINS.toLocaleString()}コインを受け取ります` : ""}`);
       } catch (e) {
         console.error(e);
       } finally {
@@ -19674,6 +19679,48 @@ draw();
         }
         if (full) toast(`手元のメダルが ${SLOT_MEDALS_MAX.toLocaleString()}枚を超えてしまうため、残りはメダルを減らしてから受け取れます`);
       });
+    }
+    // ============================================================
+    // 隠し実績の報酬（firestore.rules の hidRewardOk と合わせる）。解除した隠し実績1つにつき 100,000 Chatterコイン。
+    // wallet/main.hidPaid（{ 実績ID: true }）に受け取った実績を記録する（hidLast にその ID）。解除したら自動で受け取る。
+    // 前から解除していた隠し実績も、まだ受け取っていなければ次に開いたときに受け取る（1つずつ取引する）
+    // ============================================================
+    const HIDDEN_ACH_COINS = 100000;
+    let hidClaiming = false;
+    function claimHiddenAchRewards() {
+      if (!state.me || !state.walletLoaded || !state.achievementsLoaded || hidClaiming || isRestricted(state.me)) return;
+      const paid = state.wallet?.hidPaid || {};
+      const todo = ACHIEVEMENTS.filter((a) => a.hidden && state.achievements.has(a.id) && !paid[a.id]);
+      if (!todo.length) return;
+      hidClaiming = true;
+      const me = state.me;
+      (async () => {
+        let got = 0;
+        try {
+          for (const a of todo) {
+            if (state.me !== me) break;
+            const r = await runTransaction(db, async (tx) => {
+              const snap = await tx.get(walletRef());
+              const w = snap.exists() ? snap.data() : null;
+              if (w?.hidPaid?.[a.id]) return "skip";
+              const data = {
+                coins: (w?.coins || 0) + HIDDEN_ACH_COINS,
+                hidPaid: { ...(w?.hidPaid || {}), [a.id]: true },
+                hidLast: a.id,
+                updatedAt: serverTimestamp(),
+              };
+              if (w) tx.update(walletRef(), data); else tx.set(walletRef(), data);
+              return "ok";
+            });
+            if (r === "ok") got++;
+          }
+        } catch (e) {
+          console.warn(e);
+        } finally {
+          hidClaiming = false;
+        }
+        if (got && state.me === me) toast(`✨ 隠し実績 ${got}件の報酬として、${(got * HIDDEN_ACH_COINS).toLocaleString()}コインを受け取りました`);
+      })();
     }
     // 1回に借りられる枚数（ゲームの「メダルを借りる」の選択肢。firestore.rules は 50 枚単位・1000 枚までを認める）
     const SLOT_LEND_CHOICES = [50, 100, 200, 500, 1000];
@@ -20054,6 +20101,7 @@ draw();
           state.walletLoaded = true;
           // 隠し実績「買い物の達人」：ショップの商品をすべて持っていれば解除（実績の一覧を読み込む前なら、読み込んだあとに記録する）
           if (SHOP_ITEMS.every((it) => state.wallet.items?.[it.id] === true)) unlockAchievement("shop", "shop-master");
+          claimHiddenAchRewards(); // 隠し実績の報酬（100,000コイン）を自動で受け取る
           if (state.tab === "games" || state.tab === "shop") renderSidebar();
           if (gachaView) renderGacha();
           sendSlotConfig();
@@ -27280,6 +27328,28 @@ draw();
         if (state.me !== me) return;
         state.loanReq = snap.exists() ? snap.data({ serverTimestamps: "estimate" }) : null;
         if (state.tab === "games") renderSidebar();
+      }, (e) => console.warn(e));
+      if (me.id === ADMIN_ID) subscribeAdminLoanRequests(me);
+    }
+    // 管理者：新しく借りたい希望が届いたら知らせる（トーストと、通知がオンならブラウザの通知）。開いたときにすでにある希望は知らせない
+    function subscribeAdminLoanRequests(me) {
+      let first = true;
+      state.unsub.adminLoanReqs = onSnapshot(collection(db, "loanRequests"), (snap) => {
+        if (state.me !== me) return;
+        if (first) { first = false; return; }
+        for (const ch of snap.docChanges()) {
+          if (ch.type !== "added" && ch.type !== "modified") continue;
+          const r = ch.doc.data({ serverTimestamps: "estimate" });
+          if (r.status !== "open") continue;
+          const who = state.users.get(ch.doc.id)?.name || ch.doc.id;
+          const text = `${who} さんが ${Number(r.coins || 0).toLocaleString()} コインを借りたいそうです（${r.days || "?"}日）`;
+          toast("🏦 " + text);
+          if (notifyEnabled() && document.visibilityState !== "visible") {
+            showNotification("🏦 借りたい希望が届きました", { body: text + (r.message ? " 「" + r.message + "」" : ""), tag: "loanreq-" + ch.doc.id }).then((n) => {
+              if (n) n.onclick = () => { window.focus(); n.close?.(); if (state.me === me) openAdminLoans(); };
+            });
+          }
+        }
       }, (e) => console.warn(e));
     }
     // 借金が変わったとき・期限になったとき
