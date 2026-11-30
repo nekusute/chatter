@@ -27334,7 +27334,8 @@ draw();
     const LOAN_DAY_CHOICES = [1, 3, 7, 14, 30];
     const LOAN_GAME_MAX = 10000;       // 返済用のゲームで1回に返せるコイン（ルールと合わせる）
     const LOAN_GAME_GAP_MS = 15000;    // 返済用のゲームで返す間隔（ルールと合わせる）
-    const LOAN_REQ_MAX = 100000, LOAN_REQ_MSG = 200;
+    const LOAN_MAX_COINS = 1000000;    // 1回に貸せる（借りられる）コインの上限（ルールと合わせる）
+    const LOAN_REQ_MAX = LOAN_MAX_COINS, LOAN_REQ_MSG = 200;
     const LOAN_LOCK_BADGE = `<span class="shrink-0 px-1.5 py-px rounded-md bg-rose-50 text-rose-600 text-[10px] font-semibold" title="借金の返済期限を過ぎているので遊べません">🔒 返済まで遊べません</span>`;
     const loanRef = (id) => doc(db, "loans", id);
     const loanReqRef = (id) => doc(db, "loanRequests", id);
@@ -27800,10 +27801,10 @@ draw();
       if (!form || !pv) return;
       const rate = adminSettings.slotRate, raw = form.coins.value.trim(), c = Number(raw);
       const bal = adminLoans?.bank?.medals ?? null;
-      if (!raw) { pv.className = "text-xs text-slate-500"; pv.textContent = `${rate} コイン単位（メダル1枚 = ${rate} コイン）・1人 ${GRANT_MAX_COINS.toLocaleString()} コインまで`; return; }
+      if (!raw) { pv.className = "text-xs text-slate-500"; pv.textContent = `${rate} コイン単位（メダル1枚 = ${rate} コイン）・1人 ${LOAN_MAX_COINS.toLocaleString()} コインまで`; return; }
       const m = c / rate;
       const err = !Number.isInteger(c) || c < rate || c % rate !== 0 ? `${rate} コイン単位で入力してください`
-        : c > GRANT_MAX_COINS ? `1人 ${GRANT_MAX_COINS.toLocaleString()} コインまでです`
+        : c > LOAN_MAX_COINS ? `1人 ${LOAN_MAX_COINS.toLocaleString()} コインまでです`
         : bal !== null && m > bal ? `銀行の残高（${bal.toLocaleString()} 枚）より多いです` : "";
       pv.className = `text-xs ${err ? "text-rose-500" : "text-slate-500"}`;
       pv.textContent = err || `銀行からメダル ${m.toLocaleString()} 枚${bal !== null ? `（残り ${(bal - m).toLocaleString()} 枚）` : ""}`;
@@ -27818,7 +27819,7 @@ draw();
       if (!r || !form) return;
       const rate = adminSettings.slotRate;
       form.user.value = uid;
-      form.coins.value = Math.min(Math.ceil(r.coins / rate) * rate, Math.floor(GRANT_MAX_COINS / rate) * rate);
+      form.coins.value = Math.min(Math.ceil(r.coins / rate) * rate, Math.floor(LOAN_MAX_COINS / rate) * rate);
       form.due.value = localDateTimeValue(new Date(Date.now() + r.days * 864e5));
       renderAdminLoanPreview();
       form.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -27832,7 +27833,7 @@ draw();
       const due = new Date(String(fd.get("due") || ""));
       const u = state.users.get(uid);
       if (!u || u.deleted || uid === state.me.id) throw new Error("貸す相手を選んでください。");
-      if (!Number.isInteger(coins) || coins < rate || coins % rate !== 0 || coins > GRANT_MAX_COINS) throw new Error(`貸すコインは ${rate}〜${GRANT_MAX_COINS.toLocaleString()} の ${rate} コイン単位で入力してください。`);
+      if (!Number.isInteger(coins) || coins < rate || coins % rate !== 0 || coins > LOAN_MAX_COINS) throw new Error(`貸すコインは ${rate}〜${LOAN_MAX_COINS.toLocaleString()} の ${rate} コイン単位で入力してください。`);
       if (isNaN(due) || due.getTime() < Date.now() + 10 * 6e4 || due.getTime() > Date.now() + LOAN_MAX_DAYS * 864e5 - 6e4) throw new Error(`返済期限は、10分後から${LOAN_MAX_DAYS}日後までにしてください。`);
       const medals = coins / rate;
       const owed = Math.floor((medals * 11 + 9) / 10); // 10% 上乗せ（切り上げ。ルールと合わせる）
