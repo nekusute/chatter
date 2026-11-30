@@ -17543,13 +17543,14 @@ draw();
       const cb = modalCloseCb; modalCloseCb = null; cb?.();
     }
     // closeAttr：× ボタンの属性（閉じる代わりに別の操作をさせるとき）
-    const modalHead = (title, sub = "", closeAttr = "data-close") => `
+    // extra：× ボタンの左に置くもの（管理者メニューの説明文トグルなど）
+    const modalHead = (title, sub = "", closeAttr = "data-close", extra = "") => `
       <div class="flex items-start gap-3 px-6 pt-5 sm:pt-6 pb-4">
         <div class="flex-1 min-w-0">
           <h2 class="text-lg font-bold text-slate-900">${title}</h2>
           ${sub ? `<p class="text-sm text-slate-500 mt-0.5 leading-relaxed">${sub}</p>` : ""}
         </div>
-        <button type="button" ${closeAttr} class="icon-btn -mr-2 -mt-1" aria-label="閉じる">${icon("x")}</button>
+        ${extra}<button type="button" ${closeAttr} class="icon-btn -mr-2 -mt-1" aria-label="閉じる">${icon("x")}</button>
       </div>`;
 
     function confirmDialog({ title, message, ok = "OK", danger = false }) {
@@ -26650,10 +26651,25 @@ draw();
       if (next) next(); else openAdminMenu();
     }
 
+    // 管理者メニューの項目の説明文（class="admin-note"）を表示するか。この端末に覚える
+    const ADMIN_NOTES_KEY = "chatter:adminNotes";
+    const adminNotesOn = () => store.get(ADMIN_NOTES_KEY) !== "off";
+    const adminNoteCls = () => `admin-note${adminNotesOn() ? "" : " hidden"}`;
+    const adminNotesToggle = () => `
+      <button type="button" id="admin-notes-toggle" data-action="admin-notes-toggle" class="shrink-0 flex items-center mt-0.5" role="switch" aria-checked="${adminNotesOn()}" aria-label="説明文の表示" title="説明文の表示・非表示">
+        <span class="switch pointer-events-none" aria-hidden="true" aria-checked="${adminNotesOn()}"><span class="switch-knob"></span></span>
+      </button>`;
+    function toggleAdminNotes() {
+      store.set(ADMIN_NOTES_KEY, adminNotesOn() ? "off" : "on");
+      const on = adminNotesOn();
+      document.querySelectorAll(".admin-note").forEach((el) => el.classList.toggle("hidden", !on));
+      $("#admin-notes-toggle")?.setAttribute("aria-checked", String(on));
+      $("#admin-notes-toggle .switch")?.setAttribute("aria-checked", String(on));
+    }
     function openAdminMenu() {
       if (!isAdmin() || !adminKey) { openAdminUnlock(); return; }
       openAdminModal(`
-        ${modalHead("管理者メニュー", `管理者（@${esc(ADMIN_ID)}）だけが使える設定です`)}
+        ${modalHead("管理者メニュー", `管理者（@${esc(ADMIN_ID)}）だけが使える設定です`, "data-close", adminNotesToggle())}
         <div class="px-6 pb-6 space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
           ${adminSwitch("signupOpen","停止すると、ログイン画面の「新規登録」から新しいアカウントを作れなくなります。登録済みのユーザーは、これまでどおりログインできます。")}
           ${adminSwitch("readReceipts", "オンにすると、あなたが送ったメッセージの横に、相手が読むと「既読」（グループは読んだ人数。タップでだれが読んだか）が表示されます。この表示は管理者にだけ見えます。オフの間も既読は記録されるので、オンに戻すとすぐに表示されます。")}
@@ -26667,7 +26683,7 @@ draw();
               <div class="text-sm font-semibold text-slate-800">銀行の借金の利息</div>
               <label class="block text-xs text-slate-500">1時間ごとの利率（毎時0分に、残りに足す）
                 <select name="interest" class="input mt-1 py-1.5">${LOAN_INTERESTS.map((r) => `<option value="${r}" ${adminSettings.loanInterest === r ? "selected" : ""}>${r ? `${r}%（1日で約${loanDayTimes(r)}倍）` : "0%（利息なし）"}</option>`).join("")}</select></label>
-              <p class="text-xs text-slate-400 leading-relaxed">これから貸す借金に使います。すでに貸している借金の利率は、貸したときのままです。借りた時点の ${LOAN_FEE * 100}% の上乗せは、利率によらず付きます。</p>
+              <p class="${adminNoteCls()} text-xs text-slate-400 leading-relaxed">これから貸す借金に使います。すでに貸している借金の利率は、貸したときのままです。借りた時点の ${LOAN_FEE * 100}% の上乗せは、利率によらず付きます。</p>
               <button type="submit" class="btn-primary w-full">利息の設定を保存</button>
             </form>
           </div>
@@ -26682,7 +26698,7 @@ draw();
                 <select name="cap" class="input mt-1 py-1.5">${SLOT_CAPS.map((c) => `<option value="${c}" ${adminSettings.slotCap === c ? "selected" : ""}>${c ? `+${c.toLocaleString()}` : "なし"}</option>`).join("")}</select></label>
             </div>
             <div id="admin-capoff" class="rounded-xl bg-white ring-1 ring-slate-100 p-3"></div>
-            <p class="text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えても、すでにメダルを持っている人は、メダルが0になるまで借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
+            <p class="${adminNoteCls()} text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えても、すでにメダルを持っている人は、メダルが0になるまで借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
             <button type="submit" class="btn-primary w-full">カジノの設定を保存</button>
           </form>
           <div class="!mt-5 space-y-3 lg:space-y-0 lg:!mt-2 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-3">
@@ -26782,7 +26798,7 @@ draw();
           </div>
           <button type="button" id="admin-switch-${key}" data-action="admin-toggle" data-key="${key}" class="switch" role="switch" aria-checked="false" aria-label="${ADMIN_SWITCHES[key].label}"><span class="switch-knob"></span></button>
         </div>
-        <p class="text-xs text-slate-400 mt-2 leading-relaxed">${note}</p>
+        <p class="${adminNoteCls()} text-xs text-slate-400 mt-2 leading-relaxed">${note}</p>
       </div>`;
     // 管理者メニューを開いているときに設定が変わったら、表示を合わせる
     function renderAdminSettings() {
@@ -26864,7 +26880,7 @@ draw();
           <select id="admin-capoff-len" class="input py-1.5 flex-1 min-w-0" aria-label="上限を無くす時間" ${cap ? "" : "disabled"}>${CAP_OFF_CHOICES.map(([v, t]) => `<option value="${v}" ${v === keep ? "selected" : ""}>${t}</option>`).join("")}</select>
           <button type="button" data-action="admin-capoff-start" class="btn-secondary shrink-0 px-3 py-1.5 text-xs" ${cap ? "" : "disabled"}>上限を無くす</button>
         </div>
-        <p class="text-xs text-slate-400 mt-1.5">${cap ? "時間が来ると、自動で元の上限に戻ります。保存ボタンを押さなくてもすぐに効きます。" : "いまは「1日の上限」が「なし」なので、使う必要はありません。"}</p>`;
+        <p class="${adminNoteCls()} text-xs text-slate-400 mt-1.5">${cap ? "時間が来ると、自動で元の上限に戻ります。保存ボタンを押さなくてもすぐに効きます。" : "いまは「1日の上限」が「なし」なので、使う必要はありません。"}</p>`;
     }
     async function startCapOff(btn) {
       if (!isAdmin() || !adminKey || btn.disabled || !adminSettings.slotCap) return;
@@ -28467,6 +28483,7 @@ draw();
       "admin-bank": () => openAdminBank(),
       "admin-bank-max": () => fillBankMax(),
       "admin-loans": () => openAdminLoans(),
+      "admin-notes-toggle": () => toggleAdminNotes(),
       "admin-loan-days": (el) => setAdminLoanDays(el.dataset.days),
       "admin-loan-pick": (el) => pickLoanRequest(el.dataset.id),
       "admin-loan-reject": (el) => rejectLoanRequest(el),
