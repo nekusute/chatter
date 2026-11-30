@@ -26516,7 +26516,8 @@ draw();
     // slotOn：カジノ（Chatterコインで遊ぶゲーム）を遊べる（無ければオン）/ slotSetting：設定 0〜6（無ければ 2）/ slotRate：メダル1枚のコイン数（無ければ 10）
     // slotCap：1日に精算で増やせるコインの上限（0 は上限なし。無ければ 20000）
     // slotCapOffUntil：この時刻（ミリ秒）まで1日の上限を一時的に無くす（0 か過ぎていれば slotCap のとおり）
-    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0 };
+    // loanInterest：銀行の借金の、1時間ごとの利率（%。無ければ 5）。貸すときにその借金の interest に写す（貸したあとに変えても、その借金の利率は変わらない）
+    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0, loanInterest: 5 };
     let capOffTimer = 0; // 一時的に無くした上限が元に戻る時刻に、ゲームと管理者メニューを更新する
     function slotCapOff() { return adminSettings.slotCapOffUntil > Date.now(); }
     const maxText = () => (adminSettings.longText ? MAX_TEXT_LONG : MAX_TEXT_SHORT);
@@ -26541,6 +26542,7 @@ draw();
             slotRate: SLOT_RATES.includes(d?.slotRate) ? d.slotRate : 10,
             slotCap: SLOT_CAPS.includes(d?.slotCap) ? d.slotCap : 20000,
             slotCapOffUntil: ms(d?.slotCapOffUntil),
+            loanInterest: LOAN_INTERESTS.includes(d?.loanInterest) ? d.loanInterest : 5,
           });
         },
         (e) => console.warn(e), // 読めないときは既定の設定（募集中・既読を表示）のまま
@@ -26674,6 +26676,13 @@ draw();
             <p class="text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えても、すでにメダルを持っている人は、メダルが0になるまで借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
             <button type="submit" class="btn-primary w-full">カジノの設定を保存</button>
           </form>
+          <form id="form-admin-interest" class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-4 space-y-3">
+            <div class="text-sm font-semibold text-slate-800">銀行の借金の利息</div>
+            <label class="block text-xs text-slate-500">1時間ごとの利率（毎時0分に、残りに足す）
+              <select name="interest" class="input mt-1 py-1.5">${LOAN_INTERESTS.map((r) => `<option value="${r}" ${adminSettings.loanInterest === r ? "selected" : ""}>${r ? `${r}%（1日で約${loanDayTimes(r)}倍）` : "0%（利息なし）"}</option>`).join("")}</select></label>
+            <p class="text-xs text-slate-400 leading-relaxed">これから貸す借金に使います。すでに貸している借金の利率は、貸したときのままです。借りた時点の ${LOAN_FEE * 100}% の上乗せは、利率によらず付きます。</p>
+            <button type="submit" class="btn-primary w-full">利息の設定を保存</button>
+          </form>
           <div class="!mt-5 space-y-3 lg:space-y-0 lg:!mt-2 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-3">
             <button type="button" data-action="admin-restrict" class="btn-secondary w-full">${icon("alert", "w-5 h-5")}アカウントの制限</button>
             <button type="button" data-action="admin-reset" class="btn-secondary w-full">${icon("key", "w-5 h-5")}パスワードのリセット</button>
@@ -26803,6 +26812,14 @@ draw();
       toast(on ? sw.toastOn : sw.toastOff);
     }
 
+    async function saveLoanInterest(fd) {
+      if (!isAdmin() || !adminKey) return;
+      const loanInterest = Number(fd.get("interest"));
+      if (!LOAN_INTERESTS.includes(loanInterest)) return;
+      await adminWrite(adminKey, { settings: { loanInterest } });
+      applySettings({ ...adminSettings, loanInterest });
+      toast(`借金の利息を 1時間ごとに ${loanInterest}% にしました（これから貸す分から）`);
+    }
     async function saveSlotSettings(fd) {
       if (!isAdmin() || !adminKey) return;
       const slotSetting = Number(fd.get("setting")), slotRate = Number(fd.get("rate")), slotCap = Number(fd.get("cap"));
@@ -27285,7 +27302,11 @@ draw();
     }
 
     // ============================================================
-    // 銀行からの借金（loans/{ユーザーID} = { id, medals, rate, paid, due, at, via, playAt, updatedAt }。firestore.rules の match /loans と合わせる）。
+    // 銀行からの借金（loans/{ユーザーID} = { id, medals, rate, paid, owed, owedH, due, at, via, playAt, updatedAt }。firestore.rules の match /loans と合わせる）。
+    // 利息：借りた時点で 10% 上乗せ（owed = medals × 1.1 の切り上げ）。そのあと毎時0分（18:00・07:00 など）ごとに、残りに interest% ずつ足す（複利）。
+    //   毎時の利率は interest（%。貸したときの管理者設定 loanInterest。無ければ 5）。
+    //   owed = owedH 時（時刻 ÷ 1時間 の切り捨て）の時点の残り（メダル）。今の残り = floor(owed × (1 + interest/100)^(今の時 − owedH))（上限 LOAN_CAP）。
+    //   返すときは、そのときの残りから返した分を引いて owed・owedH を書き直す（paid は返した合計）。owed が 0 になったら返し終わり
     // 管理者が銀行のメダルを、借りたい人に貸す（メダル × rate のコインにして wallet/main に入れる）。返済期限（due）までに返す。
     // 返し方：コインで返す（金額は自分で決める。ゲームで稼いだ・配られたコインなど、手元のコインならどれでも）／返済用のゲーム（DEBT_GAMES）で稼ぐ。
     // 期限を過ぎても返し終えていないと、返し終えるまで返済用のゲーム以外は遊べない（ルールの debtFree でも止める）。
@@ -27299,7 +27320,23 @@ draw();
     const LOAN_LOCK_BADGE = `<span class="shrink-0 px-1.5 py-px rounded-md bg-rose-50 text-rose-600 text-[10px] font-semibold" title="借金の返済期限を過ぎているので遊べません">🔒 返済まで遊べません</span>`;
     const loanRef = (id) => doc(db, "loans", id);
     const loanReqRef = (id) => doc(db, "loanRequests", id);
-    const loanLeft = (L = state.loan) => (L ? Math.max(0, (L.medals || 0) - (L.paid || 0)) : 0); // 残り（メダル）
+    const LOAN_FEE = 0.1;                       // 借りた時点の上乗せ（ルールと合わせる）
+    const LOAN_INTERESTS = [0, 1, 2, 3, 5, 10, 15, 20]; // 1時間ごとの利率（%）の選択肢（ルールと合わせる）
+    const loanInterestOf = (L) => L?.interest ?? 5;     // その借金の利率（%）。interest の無い借金は 5%
+    const loanDayTimes = (r) => { const x = Math.pow(1 + r / 100, 24); return x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString(); };
+    const LOAN_CAP = 1e12;                      // 残りの上限（メダル。数が大きくなりすぎないように。ルールと合わせる）
+    const loanHour = (t = Date.now()) => Math.floor(t / 36e5);
+    // h 時の時点の残り（メダル）。owed の無い古い借金は利息なし（medals − paid）
+    function loanOwedAt(L, h) {
+      if (!L) return 0;
+      const o = L.owed ?? Math.max(0, (L.medals || 0) - (L.paid || 0));
+      const oh = L.owedH ?? h;
+      const e = o * Math.pow(1 + loanInterestOf(L) / 100, Math.max(0, h - oh));
+      return e >= LOAN_CAP ? LOAN_CAP : Math.floor(e);
+    }
+    // 返すときに書く時（時計のずれに備えて2分前の時。ルールは「今の時」か「その1つ前」を受け付ける）
+    const loanPayHour = (l) => Math.max(l.owedH ?? 0, loanHour(Date.now() - 12e4));
+    const loanLeft = (L = state.loan) => (L ? Math.max(0, loanOwedAt(L, loanHour())) : 0); // 残り（メダル）
     const loanLeftCoins = (L = state.loan) => loanLeft(L) * (L?.rate || 0);
     const loanActive = () => loanLeft() > 0;
     const loanOverdue = (L = state.loan) => loanLeft(L) > 0 && Date.now() >= ms(L.due);
@@ -27316,7 +27353,7 @@ draw();
       return d > 0 ? `あと${d}日${h ? `${h}時間` : ""}` : h > 0 ? `あと${h}時間${m < 60 ? `${m}分` : ""}` : `あと${m}分`;
     }
 
-    let loanDueTimer = 0, loanWasOverdue = false, loanWasActive = false;
+    let loanDueTimer = 0, loanWasOverdue = false, loanWasActive = false, loanShownHour = 0;
     function subscribeLoan() {
       const me = state.me;
       state.unsub.loan = onSnapshot(loanRef(me.id), (snap) => {
@@ -27356,10 +27393,16 @@ draw();
     function onLoanChange() {
       clearTimeout(loanDueTimer); loanDueTimer = 0;
       const active = loanActive(), overdue = loanOverdue();
-      if (active && !overdue) {
-        const wait = ms(state.loan.due) - Date.now() + 500;
-        if (wait < 2 ** 31 - 1) loanDueTimer = setTimeout(onLoanChange, Math.max(1000, wait));
+      if (active) {
+        // 次の毎時0分（利息が付く）か、返済期限の早いほうで、もう一度ここに来る
+        const nextHour = (loanHour() + 1) * 36e5 - Date.now() + 500;
+        const dueWait = overdue ? Infinity : ms(state.loan.due) - Date.now() + 500;
+        loanDueTimer = setTimeout(() => {
+          if (loanActive() && loanInterestOf(state.loan) > 0 && loanHour() > loanShownHour) toast(`🏦 利息で借金が ${loanInterestOf(state.loan)}% 増えました（残り ${loanLeftCoins().toLocaleString()} コイン）`, "error");
+          onLoanChange();
+        }, Math.max(1000, Math.min(nextHour, dueWait)));
       }
+      loanShownHour = loanHour();
       if (loanWasActive && !active && state.loan) toast("🎉 銀行からの借金を返し終えました！");
       if (overdue && !loanWasOverdue) {
         // 期限を過ぎた：遊んでいるゲームが返済用のゲームでなければ閉じる
@@ -27384,7 +27427,10 @@ draw();
       if (loanActive()) {
         const over = loanOverdue();
         const lent = (L.medals || 0) * (L.rate || 0), paid = (L.paid || 0) * (L.rate || 0);
-        const pct = lent ? Math.round((paid / lent) * 100) : 0;
+        const left = loanLeftCoins();
+        const pct = paid + left ? Math.round((paid / (paid + left)) * 100) : 0;
+        const nextH = new Date((loanHour() + 1) * 36e5);
+        const nextLeft = loanOwedAt(L, loanHour() + 1) * (L.rate || 0);
         return `
           <div class="mx-2 mb-3 p-3 rounded-2xl ring-1 ${over ? "bg-rose-50 ring-rose-200" : "bg-indigo-50 ring-indigo-200"}">
             <div class="flex items-center gap-2 px-1">
@@ -27397,6 +27443,7 @@ draw();
             </div>
             <div class="mt-2 mx-1 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full ${over ? "bg-rose-400" : "bg-indigo-400"}" style="width:${pct}%"></div></div>
             <div class="mt-1 px-1 text-[11px] text-slate-500">借りた ${lent.toLocaleString()} ・ 返した ${paid.toLocaleString()} コイン（${pct}%）</div>
+            ${loanInterestOf(L) > 0 ? `<div class="mt-0.5 px-1 text-[11px] font-semibold text-rose-600">📈 ${hhmm(nextH)} に利息 +${loanInterestOf(L)}%（→ ${nextLeft.toLocaleString()} コイン）</div>` : ""}
             ${over ? `<p class="mt-2 mx-1 text-xs font-semibold text-rose-600 leading-relaxed">返済期限を過ぎました。返し終えるまで、下の返済用のゲーム以外は遊べません。</p>` : ""}
             <button type="button" data-action="loan-repay" class="mt-2.5 w-full btn-chip justify-center py-2.5 text-sm text-white bg-gradient-to-r from-indigo-500 to-violet-500 shadow-md shadow-indigo-500/20 hover:brightness-110">🪙 コインで返す</button>
             <div class="mt-3 px-1 flex items-center gap-2"><span class="flex-1 text-[11px] font-medium text-slate-500">返済用のゲームで稼ぐ（稼いだ分がそのまま返済に入ります）</span><button type="button" data-action="debt-rules" class="shrink-0 text-[11px] font-semibold text-indigo-600 hover:underline">📖 遊び方</button></div>
@@ -27430,7 +27477,7 @@ draw();
       if (loanActive()) { openLoanRepay(); return; }
       const R = state.loanReq;
       openModal(`
-        ${modalHead("銀行からコインを借りる", "借りたいコインと、返す予定の日数を管理者に伝えます。管理者が貸すと、コインが届いて返済期限が決まります。")}
+        ${modalHead("銀行からコインを借りる", `借りたいコインと、返す予定の日数を管理者に伝えます。管理者が貸すと、コインが届いて返済期限が決まります。<br><b class="text-rose-600">利息：借りた時点で ${LOAN_FEE * 100}% 上乗せ。${adminSettings.loanInterest ? `そのあと毎時0分（18:00・07:00 など）に、残りの ${adminSettings.loanInterest}% ずつ増えます（1日で約${loanDayTimes(adminSettings.loanInterest)}倍）。` : ""}</b>`)}
         <form id="form-loan-request" class="px-6 pb-6 space-y-4">
           ${R ? `<div class="rounded-2xl p-3 text-sm ${R.status === "rejected" ? "bg-slate-50 ring-1 ring-slate-200 text-slate-600" : "bg-amber-50 ring-1 ring-amber-200 text-amber-800"}">
               ${R.status === "rejected" ? "前の希望は見送られました。内容を変えて出し直せます。" : `いま <b>${Number(R.coins).toLocaleString()} コイン</b>（${R.days}日で返す予定）の希望を出しています（${esc(relTime(R.at))}）。`}
@@ -27553,11 +27600,12 @@ draw();
         const bs = await tx.get(bankRef());
         if (!ls.exists()) throw new Error("借金が見つかりません。");
         const l = ls.data(), w = ws.exists() ? ws.data() : { coins: 0 }, b = bs.exists() ? bs.data() : null;
-        const n = Math.min(coins / l.rate, l.medals - l.paid);
+        const h = loanPayHour(l), cur = loanOwedAt(l, h);
+        const n = Math.min(coins / l.rate, cur);
         if (n <= 0) throw new Error("借金はもう返し終えています。");
         if ((w.coins || 0) < n * l.rate) throw new Error(`手元のコインが足りません（${(w.coins || 0).toLocaleString()} 枚）。`);
         if (!b) throw new Error("銀行が見つかりません。");
-        tx.update(loanRef(me.id), { paid: l.paid + n, via: "coins", updatedAt: serverTimestamp() });
+        tx.update(loanRef(me.id), { paid: l.paid + n, owed: cur - n, owedH: h, via: "coins", updatedAt: serverTimestamp() });
         tx.update(walletRef(), { coins: w.coins - n * l.rate, updatedAt: serverTimestamp() });
         tx.update(bankRef(), { medals: (b.medals || 0) + n, returned: (b.returned || 0) + n, updatedAt: serverTimestamp() });
         return n * l.rate;
@@ -27591,9 +27639,10 @@ draw();
           const bs = await tx.get(bankRef());
           if (!ls.exists() || !bs.exists()) return 0;
           const l = ls.data(), b = bs.data();
-          const n = Math.min(Math.floor(loanPending / l.rate), l.medals - l.paid, Math.floor(LOAN_GAME_MAX / l.rate));
+          const h = loanPayHour(l), cur = loanOwedAt(l, h);
+          const n = Math.min(Math.floor(loanPending / l.rate), cur, Math.floor(LOAN_GAME_MAX / l.rate));
           if (n <= 0) return 0;
-          tx.update(loanRef(me.id), { paid: l.paid + n, via: "game", playAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          tx.update(loanRef(me.id), { paid: l.paid + n, owed: cur - n, owedH: h, via: "game", playAt: serverTimestamp(), updatedAt: serverTimestamp() });
           tx.update(bankRef(), { medals: (b.medals || 0) + n, returned: (b.returned || 0) + n, updatedAt: serverTimestamp() });
           return n * l.rate;
         });
@@ -27623,7 +27672,7 @@ draw();
       const users = bankOthers();
       const def = new Date(Date.now() + 7 * 864e5);
       openAdminModal(`
-        ${modalHead("銀行の貸し出し", "銀行のメダルを、コインにして貸し出します。返済期限を過ぎても返し終えていない人は、返し終えるまで返済用のゲーム（${DEBT_GAMES.length}種類）しか遊べなくなります。")}
+        ${modalHead("銀行の貸し出し", `銀行のメダルを、コインにして貸し出します。返済期限を過ぎても返し終えていない人は、返し終えるまで返済用のゲーム（${DEBT_GAMES.length}種類）しか遊べなくなります。借金は ${LOAN_FEE * 100}% 上乗せから始まり、毎時0分に残りの ${adminSettings.loanInterest}% ずつ増えます（利率は管理者メニューで変えられます）。`)}
         <div class="px-6 space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5">
           <div class="space-y-4">
             <div>
@@ -27768,9 +27817,12 @@ draw();
       if (!Number.isInteger(coins) || coins < rate || coins % rate !== 0 || coins > GRANT_MAX_COINS) throw new Error(`貸すコインは ${rate}〜${GRANT_MAX_COINS.toLocaleString()} の ${rate} コイン単位で入力してください。`);
       if (isNaN(due) || due.getTime() < Date.now() + 10 * 6e4 || due.getTime() > Date.now() + LOAN_MAX_DAYS * 864e5 - 6e4) throw new Error(`返済期限は、10分後から${LOAN_MAX_DAYS}日後までにしてください。`);
       const medals = coins / rate;
-      if (!window.confirm(`${u.name} さんに ${coins.toLocaleString()} コインを貸します（銀行からメダル ${medals.toLocaleString()} 枚）。返済期限は ${loanDueText(due)} です。よろしいですか？`)) return;
+      const owed = Math.floor((medals * 11 + 9) / 10); // 10% 上乗せ（切り上げ。ルールと合わせる）
+      const interest = adminSettings.loanInterest;
+      const grow = interest ? `毎時0分に残りの ${interest}% ずつ増えます` : "利息は増えません";
+      if (!window.confirm(`${u.name} さんに ${coins.toLocaleString()} コインを貸します（銀行からメダル ${medals.toLocaleString()} 枚）。\n借金は 10% 上乗せの ${(owed * rate).toLocaleString()} コインから始まり、${grow}。\n返済期限は ${loanDueText(due)} です。よろしいですか？`)) return;
       const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      const msg = `🏦 銀行から ${coins.toLocaleString()} コインを借りました。返済期限は ${loanDueText(due)} です。期限を過ぎても返し終えていないと、返し終えるまで返済用のゲーム以外で遊べなくなります。`;
+      const msg = `🏦 銀行から ${coins.toLocaleString()} コインを借りました。借金は 10% 上乗せの ${(owed * rate).toLocaleString()} コインで、${grow}。返済期限は ${loanDueText(due)} です。期限を過ぎても返し終えていないと、返し終えるまで返済用のゲーム以外で遊べなくなります。`;
       try {
         await runTransaction(db, async (tx) => {
           const bs = await tx.get(bankRef());
@@ -27785,7 +27837,7 @@ draw();
           const before = ws.exists() ? (ws.data().coins || 0) : 0;
           tx.set(wref, { coins: before + coins, grant: { id, coins, message: msg, at: serverTimestamp() }, updatedAt: serverTimestamp() }, { merge: true });
           tx.update(bankRef(), { medals: b.medals - medals, lent: (b.lent || 0) + medals, updatedAt: serverTimestamp() });
-          tx.set(loanRef(uid), { id, medals, rate, paid: 0, due, at: serverTimestamp(), updatedAt: serverTimestamp() });
+          tx.set(loanRef(uid), { id, medals, rate, paid: 0, owed, owedH: loanHour(), interest, due, at: serverTimestamp(), updatedAt: serverTimestamp() });
           if (rs.exists()) tx.delete(loanReqRef(uid));
         });
       } catch (e) {
@@ -28506,6 +28558,7 @@ draw();
       "form-admin-password": (fd) => changeAdminPassword(fd.get("current"), fd.get("password"), fd.get("password2")),
       "form-admin-restrict": (fd) => restrictUser(fd.get("user"), fd.get("hours"), fd.get("minutes"), fd.get("direct") === "1"),
       "form-admin-slot": (fd) => saveSlotSettings(fd),
+      "form-admin-interest": (fd) => saveLoanInterest(fd),
       "form-admin-bank": (fd) => bankPayout(fd),
       "form-admin-loan": (fd) => loanLend(fd),
       "form-loan-request": (fd) => submitLoanRequest(fd),
