@@ -26661,7 +26661,16 @@ draw();
           ${adminSwitch("longText", `全ユーザーの、1回に送信できる文字数を切り替えます。オンで最大${MAX_TEXT_LONG}文字、オフで最大${MAX_TEXT_SHORT}文字です（メッセージの編集も同じです）。送信済みのメッセージはそのまま残ります。`)}
           ${adminSwitch("rawImage", "オフにすると、全ユーザーが画像を送るときの「元の画像ファイルのまま送る」が使えなくなり、画像ファイルのままの画像の転送もできなくなります（SVG に埋め込んで送る方法はこれまでどおり使えます）。送信済みの画像はそのまま表示されます。")}
           ${adminSwitch("adminScores", "オフの間にあなたが遊んだゲームのスコアは、ランキングに載りません（オンに戻しても、オフの間のスコアは載りません）。自己ベスト・得点の合計など、あなた自身の記録と特典の獲得には、これまでどおり反映されます。")}
-          ${adminSwitch("slotOn", "オフにすると、全ユーザーがカジノ（スロット・メダルプッシャー・ハイアンドロー・コイントス・マインズ・ポーカー）でメダルを借りたり遊んだりできなくなります。持っているメダルの精算はいつでもできます。")}
+          <div class="space-y-3 lg:self-start">
+            ${adminSwitch("slotOn", "オフにすると、全ユーザーがカジノ（スロット・メダルプッシャー・ハイアンドロー・コイントス・マインズ・ポーカー）でメダルを借りたり遊んだりできなくなります。持っているメダルの精算はいつでもできます。")}
+            <form id="form-admin-interest" class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-4 space-y-3">
+              <div class="text-sm font-semibold text-slate-800">銀行の借金の利息</div>
+              <label class="block text-xs text-slate-500">1時間ごとの利率（毎時0分に、残りに足す）
+                <select name="interest" class="input mt-1 py-1.5">${LOAN_INTERESTS.map((r) => `<option value="${r}" ${adminSettings.loanInterest === r ? "selected" : ""}>${r ? `${r}%（1日で約${loanDayTimes(r)}倍）` : "0%（利息なし）"}</option>`).join("")}</select></label>
+              <p class="text-xs text-slate-400 leading-relaxed">これから貸す借金に使います。すでに貸している借金の利率は、貸したときのままです。借りた時点の ${LOAN_FEE * 100}% の上乗せは、利率によらず付きます。</p>
+              <button type="submit" class="btn-primary w-full">利息の設定を保存</button>
+            </form>
+          </div>
           <form id="form-admin-slot" class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-4 space-y-3">
             <div class="text-sm font-semibold text-slate-800">カジノの設定</div>
             <div class="grid grid-cols-3 gap-2">
@@ -26675,13 +26684,6 @@ draw();
             <div id="admin-capoff" class="rounded-xl bg-white ring-1 ring-slate-100 p-3"></div>
             <p class="text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えても、すでにメダルを持っている人は、メダルが0になるまで借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
             <button type="submit" class="btn-primary w-full">カジノの設定を保存</button>
-          </form>
-          <form id="form-admin-interest" class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-4 space-y-3">
-            <div class="text-sm font-semibold text-slate-800">銀行の借金の利息</div>
-            <label class="block text-xs text-slate-500">1時間ごとの利率（毎時0分に、残りに足す）
-              <select name="interest" class="input mt-1 py-1.5">${LOAN_INTERESTS.map((r) => `<option value="${r}" ${adminSettings.loanInterest === r ? "selected" : ""}>${r ? `${r}%（1日で約${loanDayTimes(r)}倍）` : "0%（利息なし）"}</option>`).join("")}</select></label>
-            <p class="text-xs text-slate-400 leading-relaxed">これから貸す借金に使います。すでに貸している借金の利率は、貸したときのままです。借りた時点の ${LOAN_FEE * 100}% の上乗せは、利率によらず付きます。</p>
-            <button type="submit" class="btn-primary w-full">利息の設定を保存</button>
           </form>
           <div class="!mt-5 space-y-3 lg:space-y-0 lg:!mt-2 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-3">
             <button type="button" data-action="admin-restrict" class="btn-secondary w-full">${icon("alert", "w-5 h-5")}アカウントの制限</button>
