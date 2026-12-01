@@ -17906,9 +17906,12 @@ draw();
     // タブを表示している間だけオンラインにする。lastSeen（最終アクティブ時刻）と online（タブを表示しているか）を書き、
     // 別のタブに切り替えた・ウィンドウを最小化したら online: false にする。online が true でも lastSeen が ONLINE_MS より古ければ
     // オフライン（タブを閉じたときに書けなかった・通信が切れた場合など）
-    let lastTouch = 0, lastOnline = null;
+    let lastTouch = 0, lastOnline = null, offlineTimer = 0;
+    const OFFLINE_DELAY = 60e3; // 読み取り回数の節約：タブを隠してすぐ戻ったときは書かない（書くと全員の端末で1回ずつ読み取りが発生する）
     function setPresence(online, force = false) {
+      clearTimeout(offlineTimer);
       if (!state.me || presenceHidden(state.me.id)) return;
+      if (!online && !force && lastOnline !== false) { offlineTimer = setTimeout(() => setPresence(document.visibilityState === "visible", true), OFFLINE_DELAY); return; }
       if (!force && online === lastOnline && (!online || Date.now() - lastTouch < 60e3)) return;
       lastTouch = Date.now();
       lastOnline = online;
@@ -19070,7 +19073,7 @@ draw();
     let champions = {}; // ゲームID -> 1位のユーザーID
     function subscribeChampions() {
       const unsubs = GAMES.map((g) => onSnapshot(
-        query(collection(db, "rankings", g.id, "scores"), orderBy("best", "desc"), limit(5)),
+        query(collection(db, "rankings", g.id, "scores"), orderBy("best", "desc"), limit(3)), // 読み取り回数の節約（退会者の除外用に少しだけ多めに）
         (snap) => {
           // 同じスコアなら先に出した人が1位（ランキングの表示と同じ）。退会したユーザーは除く
           const rows = snap.docs.map(withId).filter((r) => Number.isInteger(r.best) && !state.users.get(r.id)?.deleted)
@@ -21257,8 +21260,16 @@ draw();
       body.innerHTML = note + `<div class="space-y-0.5">${v.rows.map(row).join("")}</div>` + mine;
     }
 
+    const rankingCache = new Map(); // 読み取り回数の節約：同じゲームのランキングは2分間使い回す
     async function loadRanking(gameId) {
       const me = state.me;
+      const hit = rankingCache.get(gameId);
+      if (hit && hit.me === me && Date.now() - hit.at < 120e3) {
+        if (rankingView?.gameId !== gameId) return;
+        rankingView.rows = hit.rows; rankingView.myRank = hit.myRank;
+        renderRanking();
+        return;
+      }
       try {
         const col = collection(db, "rankings", gameId, "scores");
         const snap = await getDocs(query(col, orderBy("best", "desc"), limit(RANKING_LIMIT + 10)));
@@ -21280,6 +21291,7 @@ draw();
         if (state.me !== me || rankingView?.gameId !== gameId) return;
         rankingView.rows = rows;
         rankingView.myRank = myRank;
+        rankingCache.set(gameId, { me, at: Date.now(), rows, myRank });
       } catch (e) {
         console.error(e);
         if (rankingView?.gameId !== gameId) return;
@@ -21855,6 +21867,7 @@ draw();
       const me = state.me;
       const ref = doc(db, "users", me.id, "games", gameId);
       const rankRef = doc(db, "rankings", gameId, "scores", me.id);
+      rankingCache.delete(gameId); // 自己ベストを出したらランキングを読み直す
       const prevTotal = gameTotal(state.gameStats.get(gameId));
       const unlockedBefore = unlockedFrameCount();
       const walletRef = doc(db, "users", me.id, "wallet", "main");
