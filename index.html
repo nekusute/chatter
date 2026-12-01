@@ -19486,7 +19486,7 @@ draw();
     // Chatterコイン（users/{id}/wallet/main = { coins, pulls, decos: { デコID: 持っている数 }, lastGame, updatedAt }。本人だけが読める）。
     // ゲームを1回遊び終えるたびに、そのゲームの coinUnit 点ごとに100コイン（1回で最大 COIN_MAX_STEPS 回分）。
     // スコアの記録と同じ書き込みで足す（firestore.rules の coinsFor と合わせる）
-    // coinStep・coinMaxSteps があるゲームは、実際の計算だけそちらを使う（表示する説明は coinUnit のまま）。
+    // coinStep・coinMaxSteps があるゲームは、管理者の設定 gameCoinBoost がオンの間だけ、実際の計算にそちらを使う（表示する説明は coinUnit のまま）。
     //   ヘビゲーム：りんご1つ＝10点 → 10点ごとに100コイン（最大500回分＝以前と同じ5000点まで）
     //   スタックタワー：1段＝1点 → 1段ごとに100コイン（最大500回分＝以前と同じ500段まで）
     // ============================================================
@@ -19494,7 +19494,8 @@ draw();
     const COIN_MAX_STEPS = 50;
     const coinAward = (gameId, score) => {
       const g = gameById(gameId);
-      return COIN_PER_STEP * Math.min(Math.floor(score / (g?.coinStep || g?.coinUnit || Infinity)), g?.coinMaxSteps || COIN_MAX_STEPS);
+      const boost = adminSettings.gameCoinBoost && !!g?.coinStep;
+      return COIN_PER_STEP * Math.min(Math.floor(score / ((boost ? g.coinStep : g?.coinUnit) || Infinity)), boost ? g.coinMaxSteps : COIN_MAX_STEPS);
     };
     const walletCoins = () => state.wallet?.coins || 0;
     const walletDecos = () => state.wallet?.decos || {};
@@ -26527,11 +26528,12 @@ draw();
     // longText：長文の送信。全ユーザーの1メッセージの最大文字数を切り替える（文書に無ければオン）
     // rawImage：画像ファイルのまま送る機能（Storage にアップロードする画像）。全ユーザーに効く（文書に無ければオン）
     // adminScores：管理者のゲームのスコアをランキングに記録する（文書に無ければオン）。オフの間に遊んだスコアはランキングに載らない
+    // gameCoinBoost：ヘビゲームはりんご1つ、スタックタワーは1段ごとに100コイン（文書に無ければオン）。オフで前と同じ（GAMES の coinUnit ごと・最大50回分）
     // slotOn：カジノ（Chatterコインで遊ぶゲーム）を遊べる（無ければオン）/ slotSetting：設定 0〜6（無ければ 2）/ slotRate：メダル1枚のコイン数（無ければ 10）
     // slotCap：1日に精算で増やせるコインの上限（0 は上限なし。無ければ 20000）
     // slotCapOffUntil：この時刻（ミリ秒）まで1日の上限を一時的に無くす（0 か過ぎていれば slotCap のとおり）
     // loanInterest：銀行の借金の、1時間ごとの利率（%。無ければ 5）。貸すときにその借金の interest に写す（貸したあとに変えても、その借金の利率は変わらない）
-    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0, loanInterest: 5 };
+    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, gameCoinBoost: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0, loanInterest: 5 };
     let capOffTimer = 0; // 一時的に無くした上限が元に戻る時刻に、ゲームと管理者メニューを更新する
     function slotCapOff() { return adminSettings.slotCapOffUntil > Date.now(); }
     const maxText = () => (adminSettings.longText ? MAX_TEXT_LONG : MAX_TEXT_SHORT);
@@ -26550,7 +26552,7 @@ draw();
         (snap) => {
           const d = snap.data();
           applySettings({
-            signupOpen: d?.signupOpen !== false, readReceipts: d?.readReceipts !== false, hideOnline: d?.hideOnline === true, longText: d?.longText !== false, rawImage: d?.rawImage !== false, adminScores: d?.adminScores !== false,
+            signupOpen: d?.signupOpen !== false, readReceipts: d?.readReceipts !== false, hideOnline: d?.hideOnline === true, longText: d?.longText !== false, rawImage: d?.rawImage !== false, adminScores: d?.adminScores !== false, gameCoinBoost: d?.gameCoinBoost !== false,
             slotOn: d?.slotOn !== false,
             slotSetting: Number.isInteger(d?.slotSetting) && d.slotSetting >= 0 && d.slotSetting <= 6 ? d.slotSetting : 2,
             slotRate: SLOT_RATES.includes(d?.slotRate) ? d.slotRate : 10,
@@ -26689,6 +26691,7 @@ draw();
           ${adminSwitch("hideOnline", "オンにしている間は、あなたのオンライン状態（緑の点・「オンライン」）と DM の「入力中...」が、全員から見えなくなります。最終アクティブの時刻も更新されません。")}
           ${adminSwitch("longText", `全ユーザーの、1回に送信できる文字数を切り替えます。オンで最大${MAX_TEXT_LONG}文字、オフで最大${MAX_TEXT_SHORT}文字です（メッセージの編集も同じです）。送信済みのメッセージはそのまま残ります。`)}
           ${adminSwitch("rawImage", "オフにすると、全ユーザーが画像を送るときの「元の画像ファイルのまま送る」が使えなくなり、画像ファイルのままの画像の転送もできなくなります（SVG に埋め込んで送る方法はこれまでどおり使えます）。送信済みの画像はそのまま表示されます。")}
+          ${adminSwitch("gameCoinBoost", "オンの間は、ヘビゲームはりんごを1つ食べるたび、スタックタワーは1段積むたびに 100 コインです（1回で最大 50,000 コイン）。オフにすると前と同じ（ヘビゲームは100点ごと、スタックタワーは10段ごとに 100 コイン。1回で最大 5,000 コイン）に戻ります。ゲームの説明の表示は、どちらでも変わりません。")}
           ${adminSwitch("adminScores", "オフの間にあなたが遊んだゲームのスコアは、ランキングに載りません（オンに戻しても、オフの間のスコアは載りません）。自己ベスト・得点の合計など、あなた自身の記録と特典の獲得には、これまでどおり反映されます。")}
           <div class="space-y-3 lg:self-start">
             ${adminSwitch("slotOn", "オフにすると、全ユーザーがカジノ（スロット・メダルプッシャー・ハイアンドロー・コイントス・マインズ・ポーカー）でメダルを借りたり遊んだりできなくなります。持っているメダルの精算はいつでもできます。")}
@@ -26800,6 +26803,7 @@ draw();
       longText: { label: "長文の送信", on: `オン（最大${MAX_TEXT_LONG}文字）`, off: `オフ（最大${MAX_TEXT_SHORT}文字）`, toastOn: `1回に送信できる文字数を最大${MAX_TEXT_LONG}文字にしました`, toastOff: `1回に送信できる文字数を最大${MAX_TEXT_SHORT}文字にしました` },
       rawImage: { label: "画像ファイルのまま送る", on: "使える", off: "使えない", toastOn: "画像ファイルのまま送れるようにしました", toastOff: "画像ファイルのまま送れないようにしました" },
       slotOn: { label: "カジノ（Chatterコインで遊ぶゲーム）", on: "遊べる", off: "お休み中", toastOn: "カジノを遊べるようにしました", toastOff: "カジノをお休みにしました" },
+      gameCoinBoost: { label: "ヘビゲーム・スタックタワーのコイン", on: "りんご1つ・1段ごとに100枚", off: "前と同じ（100点・10段ごとに100枚）", toastOn: "ヘビゲーム・スタックタワーのコインを、りんご1つ・1段ごとに100枚にしました", toastOff: "ヘビゲーム・スタックタワーのコインを前と同じに戻しました" },
       adminScores: { label: `管理者（@${ADMIN_ID}）のスコアをランキングに記録`, on: "記録する", off: "記録しない", toastOn: "管理者のスコアをランキングに記録するようにしました", toastOff: "管理者のスコアをランキングに記録しないようにしました" },
     };
     const adminSwitch = (key, note) => `
