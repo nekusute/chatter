@@ -10406,7 +10406,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -10426,13 +10426,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -11548,7 +11548,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -11568,13 +11568,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -12364,7 +12364,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -12384,13 +12384,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -12922,7 +12922,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -12942,13 +12942,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -13429,7 +13429,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -13449,13 +13449,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -15456,7 +15456,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -15476,13 +15476,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -15988,7 +15988,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="100000" step="50" placeholder="枚数を入力（50枚単位・100000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -16008,13 +16008,13 @@ draw();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
-  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  // 自由入力：50枚単位・100000枚まで（firestore.rules の範囲）
   const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
   function lendFreeCheck() {
     const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
-    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    const ok = v >= 50 && v <= 100000 && v % 50 === 0;
     lendFreeBtn.disabled = !ok || coins < v * rate;
-    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜100000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
     return lendFreeBtn.disabled ? 0 : v;
   }
   lendFreeIn.addEventListener('input', lendFreeCheck);
@@ -19844,7 +19844,7 @@ draw();
     // 1回に借りられる枚数（ゲームの「メダルを借りる」の選択肢。firestore.rules は 50 枚単位・1000 枚までを認める）
     const SLOT_LEND_CHOICES = [50, 100, 200, 500, 1000];
     async function slotLend(id, want) {
-      const n = Number.isInteger(want) && want >= 50 && want <= 1000 && want % 50 === 0 ? want : SLOT_LEND; // 50枚単位・1000枚まで（自由入力も可）
+      const n = Number.isInteger(want) && want >= 50 && want <= 100000 && want % 50 === 0 ? want : SLOT_LEND; // 50枚単位・100000枚まで（自由入力も可）
       try {
         if (!state.me || isRestricted(state.me)) throw new Error("今は遊べません");
         if (!adminSettings.slotOn) throw new Error("カジノはお休み中です");
