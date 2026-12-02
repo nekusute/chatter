@@ -9829,7 +9829,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -10406,7 +10406,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -10422,14 +10422,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -10832,7 +10847,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -11533,7 +11548,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -11549,14 +11564,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -11772,7 +11802,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -12334,7 +12364,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -12350,14 +12380,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -12561,7 +12606,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -12877,7 +12922,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -12893,14 +12938,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -13099,7 +13159,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -13369,7 +13429,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -13385,14 +13445,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -13604,7 +13679,7 @@ draw();
   .close-btn { width: 100%; height: 42px; border-radius: 12px; font-weight: 800; background: linear-gradient(180deg, #ef4444, #991b1b); color: #fff; }
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
   .lend-opt small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; }
@@ -14341,7 +14416,7 @@ draw();
   .close-btn { width: 100%; height: 42px; border-radius: 12px; font-weight: 800; background: linear-gradient(180deg, #ef4444, #7f1d1d); color: #fff; }
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
   .lend-opt small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; }
@@ -15101,7 +15176,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -15381,7 +15456,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -15397,14 +15472,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -15586,7 +15676,7 @@ draw();
   /* ---------- まとめて借りる画面 ---------- */
   .lend-sheet h2 { margin-bottom: 4px; }
   .lend-have { font-size: 12px; color: var(--muted); font-weight: 700; margin-bottom: 12px; }
-  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .lend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; } .lend-free { display: flex; gap: 8px; } .lend-free input { flex: 1; min-width: 0; height: 40px; border-radius: 10px; padding: 0 10px; font-size: 13px; font-weight: 700; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.2); color: inherit; } .lend-free button { padding: 0 16px; border-radius: 10px; font-weight: 900; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; border: 0; } .lend-free button:disabled { opacity: 0.4; } .lend-free-note { min-height: 1.2em; margin: 6px 0 10px; font-size: 11.5px; opacity: 0.8; } html:not(.dark) .lend-free input { background: #fff; border-color: rgba(15, 23, 42, 0.2); color: #0f172a; }
   .lend-opt { position: relative; padding: 10px 12px; border-radius: 14px; text-align: left; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); transition: background 0.15s, transform 0.08s; }
   .lend-opt:last-child { grid-column: span 2; }
   .lend-opt b { display: block; font-size: 17px; font-weight: 900; color: #fcd34d; line-height: 1.2; }
@@ -15898,7 +15988,7 @@ draw();
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
   const lendModal = document.createElement('div');
   lendModal.className = 'modal'; lendModal.hidden = true;
-  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><button class="close-btn lend-cancel" type="button">やめる</button></div>';
+  lendModal.innerHTML = '<div class="sheet lend-sheet" role="dialog" aria-label="メダルを借りる"><h2>メダルを借りる</h2><p class="lend-have"></p><div class="lend-grid"></div><div class="lend-free"><input class="num" type="number" inputmode="numeric" min="50" max="1000" step="50" placeholder="枚数を入力（50枚単位・1000枚まで）" aria-label="借りるメダルの枚数"><button type="button">借りる</button></div><p class="lend-free-note"></p><button class="close-btn lend-cancel" type="button">やめる</button></div>';
   document.body.appendChild(lendModal);
   const closeLend = () => { lendModal.hidden = true; };
   function openLend() {
@@ -15914,14 +16004,29 @@ draw();
       b.addEventListener('click', () => { closeLend(); lend(n); });
       grid.appendChild(b);
     });
+    lendFreeIn.value = ''; lendFreeCheck();
     lendModal.hidden = false;
   }
   lendModal.querySelector('.lend-cancel').addEventListener('click', closeLend);
+  // 自由入力：50枚単位・1000枚まで（firestore.rules の範囲）
+  const lendFreeIn = lendModal.querySelector('.lend-free input'), lendFreeBtn = lendModal.querySelector('.lend-free button'), lendFreeNote = lendModal.querySelector('.lend-free-note');
+  function lendFreeCheck() {
+    const v = Math.floor(+lendFreeIn.value), rate = CONFIG.coinPerMedal;
+    const ok = v >= 50 && v <= 1000 && v % 50 === 0;
+    lendFreeBtn.disabled = !ok || coins < v * rate;
+    lendFreeNote.textContent = !lendFreeIn.value ? '' : !ok ? '50〜1000枚の50枚単位で入力してください' : `${fmt(v * rate)}コイン` + (coins < v * rate ? '（コインが足りません）' : '');
+    return lendFreeBtn.disabled ? 0 : v;
+  }
+  lendFreeIn.addEventListener('input', lendFreeCheck);
+  const lendFree = () => { const v = lendFreeCheck(); if (v) { closeLend(); lend(v); } };
+  lendFreeBtn.addEventListener('click', lendFree);
   lendModal.addEventListener('click', (e) => { if (e.target === lendModal) closeLend(); });
   // 開いている間は、ゲームのキー操作より先に受け取る（ゲームが動いたり、Esc でゲームが閉じたりしないように）
   window.addEventListener('keydown', (e) => {
     if (lendModal.hidden) return;
-    e.preventDefault(); e.stopImmediatePropagation();
+    e.stopImmediatePropagation();
+    if (e.target === lendFreeIn) { if (e.key === 'Escape') { e.preventDefault(); closeLend(); } else if (e.key === 'Enter') { e.preventDefault(); lendFree(); } return; }
+    e.preventDefault();
     if (e.key === 'Escape') { closeLend(); return; }
     const i = Number(e.key) - 1;
     const b = lendModal.querySelectorAll('.lend-opt')[i];
@@ -19739,7 +19844,7 @@ draw();
     // 1回に借りられる枚数（ゲームの「メダルを借りる」の選択肢。firestore.rules は 50 枚単位・1000 枚までを認める）
     const SLOT_LEND_CHOICES = [50, 100, 200, 500, 1000];
     async function slotLend(id, want) {
-      const n = SLOT_LEND_CHOICES.includes(want) ? want : SLOT_LEND;
+      const n = Number.isInteger(want) && want >= 50 && want <= 1000 && want % 50 === 0 ? want : SLOT_LEND; // 50枚単位・1000枚まで（自由入力も可）
       try {
         if (!state.me || isRestricted(state.me)) throw new Error("今は遊べません");
         if (!adminSettings.slotOn) throw new Error("カジノはお休み中です");
