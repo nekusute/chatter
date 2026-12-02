@@ -12481,7 +12481,7 @@ draw();
   .counter.credit b { color: #34d399; }
   .counter.win b { color: var(--gold); }
 
-  .chips { display: grid; grid-template-columns: repeat(6, 1fr) 1.7fr; gap: 5px; }
+  .chips { display: grid; grid-template-columns: repeat(6, 1fr) 1.7fr 1.7fr; gap: 5px; } .chip-in { height: 34px; min-width: 0; width: 100%; border-radius: 999px; font-size: 12px; font-weight: 900; text-align: center; background: rgba(3, 8, 20, 0.6); border: 2px dashed rgba(255, 255, 255, 0.25); color: #e2e8f0; padding: 0 4px; } .chip-in.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border-color: #7c2d12; } .chip-in:disabled { opacity: 0.35; } html:not(.dark) .chip-in:not(.active) { background: rgba(255, 255, 255, 0.85); border-color: rgba(15, 23, 42, 0.22); color: #334155; }
   .chip.allin:not(.active) { color: #fde68a; }
   .chip { height: 34px; border-radius: 999px; font-size: 12px; font-weight: 900; background: rgba(3, 8, 20, 0.6); border: 2px dashed rgba(255, 255, 255, 0.25); color: #e2e8f0; }
   .chip.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border: 2px dashed #7c2d12; }
@@ -12674,7 +12674,7 @@ draw();
   const drawNext = () => (Math.random() < qSame(cur.r) ? { r: cur.r, s: cur.s } : drawCard()); // まったく同じカードは山から減らさない
 
   function setMsg(t, cls) { $('msg').textContent = t; $('msg').className = 'msg' + (cls ? ' ' + cls : ''); }
-  $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>';
+  $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>' + '<input class="chip-in num" id="betFree" type="number" inputmode="numeric" min="1" step="1" placeholder="自由" title="賭ける枚数を自由に入力" aria-label="賭けるメダル数">';
   const chipEls = [...document.querySelectorAll('.chip')];
 
   function paintCard(el, c, { down = false, cls = '' } = {}) {
@@ -12700,6 +12700,7 @@ draw();
     $('winVal').textContent = wins ? fmt1(chain) : '0';
     const canPlay = ready && !busy && casinoOn;
     chipEls.forEach((c) => { const all = c.dataset.bet === 'all', b = +c.dataset.bet; c.classList.toggle('active', all ? allIn : !allIn && b === bet); c.disabled = round || !canPlay || (all ? credit < 1 : b > credit); });
+    { const fi = $('betFree'), custom = !allIn && !BETS.includes(bet); fi.disabled = round || !canPlay || credit < 1; fi.classList.toggle('active', custom); if (!custom && document.activeElement !== fi) fi.value = ''; }
     const guessing = phase === 'guess' && !busy;
     const ph = cur ? pHigh(cur.r) : 0, pl = cur ? pLow(cur.r) : 0, pe = cur ? pEven(cur.r) : 0;
     $('highBtn').disabled = !guessing || ph === 0;
@@ -12865,6 +12866,8 @@ draw();
 
   // ---------- 入力 ----------
   chipEls.forEach((c) => c.addEventListener('click', () => { if (phase === 'idle') { allIn = c.dataset.bet === 'all'; if (!allIn) bet = +c.dataset.bet; update(); } }));
+  $('betFree').addEventListener('input', (e) => { const v = Math.floor(+e.target.value); if (!(v >= 1) || !(phase === 'idle')) return; allIn = false; bet = Math.min(v, Math.max(1, credit)); update(); });
+  $('betFree').addEventListener('change', (e) => { if (!allIn && !BETS.includes(bet)) e.target.value = bet; });
   $('highBtn').addEventListener('click', () => guess('high'));
   $('lowBtn').addEventListener('click', () => guess('low'));
   $('evenBtn').addEventListener('click', () => guess('even'));
@@ -13017,7 +13020,7 @@ draw();
   .counter.credit b { color: #34d399; }
   .counter.win b { color: var(--gold); }
 
-  .chips { display: grid; grid-template-columns: repeat(6, 1fr) 1.7fr; gap: 5px; }
+  .chips { display: grid; grid-template-columns: repeat(6, 1fr) 1.7fr 1.7fr; gap: 5px; } .chip-in { height: 34px; min-width: 0; width: 100%; border-radius: 999px; font-size: 12px; font-weight: 900; text-align: center; background: rgba(3, 8, 20, 0.6); border: 2px dashed rgba(255, 255, 255, 0.25); color: #e2e8f0; padding: 0 4px; } .chip-in.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border-color: #7c2d12; } .chip-in:disabled { opacity: 0.35; } html:not(.dark) .chip-in:not(.active) { background: rgba(255, 255, 255, 0.85); border-color: rgba(15, 23, 42, 0.22); color: #334155; }
   .chip.allin:not(.active) { color: #fde68a; }
   .chip { height: 34px; border-radius: 999px; font-size: 12px; font-weight: 900; background: rgba(3, 12, 10, 0.6); border: 2px dashed rgba(255, 255, 255, 0.25); color: #e2e8f0; }
   .chip.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border: 2px dashed #7c2d12; }
@@ -13198,7 +13201,7 @@ draw();
   function setMsg(t, warn) { $('msg').textContent = t; $('msg').className = 'msg' + (warn ? ' warn' : ''); }
   function setResult(t, cls) { $('result').textContent = t; $('result').className = 'result' + (cls ? ' ' + cls : ''); }
 
-  $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>';
+  $('chips').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>' + '<input class="chip-in num" id="betFree" type="number" inputmode="numeric" min="1" step="1" placeholder="自由" title="賭ける枚数を自由に入力" aria-label="賭けるメダル数">';
   const chipEls = [...document.querySelectorAll('.chip')];
 
   function update() {
@@ -13213,6 +13216,7 @@ draw();
     $('winVal').textContent = fmt1(chain);
     const canPlay = idle && ready && !busy && casinoOn;
     chipEls.forEach((c) => { const all = c.dataset.bet === 'all', b = +c.dataset.bet; c.classList.toggle('active', all ? allIn : !allIn && b === bet); c.disabled = !canPlay || riding || (all ? credit < 1 : b > credit); });
+    { const fi = $('betFree'), custom = !allIn && !BETS.includes(bet); fi.disabled = !canPlay || riding || credit < 1; fi.classList.toggle('active', custom); if (!custom && document.activeElement !== fi) fi.value = ''; }
     const can = canPlay && (riding || credit >= bet);
     $('pickH').disabled = !can; $('pickT').disabled = !can;
     $('multH').textContent = $('multT').textContent = `×${m.toFixed(2)}`;
@@ -13355,6 +13359,8 @@ draw();
 
   // ---------- 入力 ----------
   chipEls.forEach((c) => c.addEventListener('click', () => { if (phase === 'idle' && !chain) { allIn = c.dataset.bet === 'all'; if (!allIn) bet = +c.dataset.bet; update(); } }));
+  $('betFree').addEventListener('input', (e) => { const v = Math.floor(+e.target.value); if (!(v >= 1) || !(phase === 'idle' && !chain)) return; allIn = false; bet = Math.min(v, Math.max(1, credit)); update(); });
+  $('betFree').addEventListener('change', (e) => { if (!allIn && !BETS.includes(bet)) e.target.value = bet; });
   $('pickH').addEventListener('click', () => pick('h'));
   $('pickT').addEventListener('click', () => pick('t'));
   $('takeBtn').addEventListener('click', take);
@@ -15022,7 +15028,7 @@ draw();
   .opt { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; }
   .opt > span { font-size: 10px; font-weight: 800; color: var(--muted); width: 3.4em; }
   .row { display: grid; gap: 4px; }
-  .row.bets { grid-template-columns: repeat(6, 1fr) 1.7fr; }
+  .row.bets { grid-template-columns: repeat(6, 1fr) 1.7fr 1.7fr; }.chip-in { height: 30px; min-width: 0; width: 100%; border-radius: 999px; font-size: 12px; font-weight: 900; text-align: center; background: rgba(3, 8, 20, 0.6); border: 2px dashed rgba(255, 255, 255, 0.25); color: #e2e8f0; padding: 0 4px; } .chip-in.active { background: radial-gradient(circle at 40% 30%, #fde68a, #f59e0b); color: #422006; border-color: #7c2d12; } .chip-in:disabled { opacity: 0.35; } html:not(.dark) .chip-in:not(.active) { background: rgba(255, 255, 255, 0.85); border-color: rgba(15, 23, 42, 0.22); color: #334155; }
   .chip.allin:not(.active) { color: #ddd6fe; }
   .row.mines { grid-template-columns: repeat(8, 1fr); }
   .chip { height: 30px; border-radius: 999px; font-size: 11.5px; font-weight: 900; background: rgba(6, 4, 14, 0.6); border: 1px solid rgba(255, 255, 255, 0.15); color: #e2e8f0; }
@@ -15198,7 +15204,7 @@ draw();
   function setMsg(t, cls) { $('msg').textContent = t; $('msg').className = 'msg' + (cls ? ' ' + cls : ''); }
   $('grid').innerHTML = Array.from({ length: CELLS }, (_, i) => `<button class="tile" type="button" data-i="${i}" aria-label="マス ${i + 1}"></button>`).join('');
   const tiles = [...document.querySelectorAll('.tile')];
-  $('bets').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>';
+  $('bets').innerHTML = BETS.map((b) => `<button class="chip" type="button" data-bet="${b}">${b}</button>`).join('') + '<button class="chip allin" type="button" data-bet="all" title="手元のメダルを全部賭ける">ALL IN</button>' + '<input class="chip-in num" id="betFree" type="number" inputmode="numeric" min="1" step="1" placeholder="自由" title="賭ける枚数を自由に入力" aria-label="賭けるメダル数">';
   $('mines').innerHTML = MINE_OPTS.map((m) => `<button class="chip" type="button" data-m="${m}">${m}</button>`).join('');
   const betEls = [...document.querySelectorAll('[data-bet]')], mineEls = [...document.querySelectorAll('[data-m]')];
 
@@ -15214,6 +15220,7 @@ draw();
     $('nextInfo').innerHTML = playing && left > 0 ? `次の 💎 で <b>${fmtMult(multAt(k + 1))}</b><br>当たる見込み ${Math.round((left / (CELLS - k)) * 100)}%` : `💣 ${mineCount}個 ・ 最初の 💎 で <b>${fmtMult(multAt(1))}</b>`;
     const canPlay = ready && !busy && casinoOn;
     betEls.forEach((c) => { const all = c.dataset.bet === 'all', b = +c.dataset.bet; c.classList.toggle('active', all ? allIn : !allIn && b === bet); c.disabled = playing || !canPlay || (all ? credit < 1 : b > credit); });
+    { const fi = $('betFree'), custom = !allIn && !BETS.includes(bet); fi.disabled = playing || !canPlay || credit < 1; fi.classList.toggle('active', custom); if (!custom && document.activeElement !== fi) fi.value = ''; }
     mineEls.forEach((c) => { const m = +c.dataset.m; c.classList.toggle('active', m === mineCount); c.disabled = playing || !canPlay; });
     tiles.forEach((t, i) => { t.disabled = !playing || opened.has(i); });
     $('randBtn').disabled = !playing;
@@ -15364,6 +15371,8 @@ draw();
   // ---------- 入力 ----------
   tiles.forEach((t, i) => t.addEventListener('click', () => open(i)));
   betEls.forEach((c) => c.addEventListener('click', () => { if (phase !== 'play') { allIn = c.dataset.bet === 'all'; if (!allIn) bet = +c.dataset.bet; update(); } }));
+  $('betFree').addEventListener('input', (e) => { const v = Math.floor(+e.target.value); if (!(v >= 1) || !(phase !== 'play')) return; allIn = false; bet = Math.min(v, Math.max(1, credit)); update(); });
+  $('betFree').addEventListener('change', (e) => { if (!allIn && !BETS.includes(bet)) e.target.value = bet; });
   mineEls.forEach((c) => c.addEventListener('click', () => { if (phase !== 'play') { mineCount = +c.dataset.m; update(); } }));
   $('mainBtn').addEventListener('click', () => (phase === 'play' ? take() : start()));
   $('randBtn').addEventListener('click', randomOpen);
