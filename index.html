@@ -9598,7 +9598,7 @@ draw();
   }
   .reel::after {
     content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, rgba(8, 10, 22, 0.62) 0%, rgba(8, 10, 22, 0) 30%, rgba(8, 10, 22, 0) 70%, rgba(8, 10, 22, 0.62) 100%);
+    background: linear-gradient(180deg, rgba(8, 10, 22, 0.4) 0%, rgba(8, 10, 22, 0) 22%, rgba(8, 10, 22, 0) 78%, rgba(8, 10, 22, 0.4) 100%);
   }
   .strip-box { position: absolute; inset: 0; }
   .reel.land .strip-box { animation: land 0.18s ease-out; }
@@ -9628,6 +9628,11 @@ draw();
   .payline::before, .payline::after { content: ""; position: absolute; top: 50%; transform: translateY(-50%); border: 6px solid transparent; }
   .payline::before { left: -4px; border-left-color: var(--pink); }
   .payline::after { right: -4px; border-right-color: var(--pink); }
+  .paylines { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); pointer-events: none; z-index: 2; overflow: visible; }
+  .paylines line { stroke: var(--pink); stroke-width: 2.5; stroke-linecap: round; opacity: 0.1; transition: opacity 0.2s; filter: drop-shadow(0 0 4px rgba(244, 114, 182, 0.9)); }
+  .paylines line.on { opacity: 0.85; }
+  .paylines line.win { stroke: #fbbf24; opacity: 1; animation: lineWin 0.4s ease-in-out 5 alternate; }
+  @keyframes lineWin { to { opacity: 0.25; } }
   .glass { position: absolute; inset: 8px; border-radius: 10px; pointer-events: none; z-index: 3;
     background: linear-gradient(165deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 32%); }
 
@@ -9930,7 +9935,9 @@ draw();
     </table>
     <ul class="notes">
       <li>BET を選んでレバー、STOP で3つのリールを止めます。W キーでレバー、A・S・D キーで左・中・右のリールを止められます。</li>
-      <li>「FEVER!」ランプが光ったらボーナス確定！ STOP を押すだけで 7 が揃います（目押しサポート）。</li>
+      <li>🎯 目押し：STOP を押してからリールが滑るのは最大4コマ。狙った絵柄が4コマ以内にあれば引き込まれます。遠いと取りこぼします。</li>
+      <li>📐 ライン：1 BET は中段だけ、2 BET は中段＋右下がり、MAX BET は中段＋斜め2本の3ライン。斜めに揃っても当たり！ チェリーは有効ライン上の左リールに止まれば当たり（払い出しは1ゲーム1回）。</li>
+      <li>「FEVER!」ランプが光ったらボーナス確定！ 7 を狙って揃えましょう。はずしてもボーナスは揃うまで持ち越しです。</li>
       <li>止まったあとに光る「後告知」のときは、次のゲームで揃います。</li>
       <li>🌈 虹色に光ったら BIG 確定！</li>
       <li>ボーナスの払い出しは、ランプが光ったゲームの BET 数で決まります。</li>
@@ -10032,6 +10039,7 @@ draw();
     return 'NONE';
   }
 
+  // 1ライン分の絵柄（左・中・右）から役を判定
   function evaluate(c) {
     if (c[0] === S && c[1] === S && c[2] === S) return 'BIG';
     if (c[0] === S && c[1] === S && c[2] === B) return 'REG';
@@ -10040,20 +10048,87 @@ draw();
     return 'NONE';
   }
 
-  // リール i を sym で止めてよいか（いま決まっている役 outcome に合わせて引き込む・はずす）
-  function allowed(i, sym, decided) {
-    switch (outcome) {
-      case 'BIG': return sym === S;
-      case 'REG': return sym === (i === 2 ? B : S);
-      case 'GRAPE': case 'BELL': case 'CLOWN': return sym === outcome;
-      case 'CHERRY': return i !== 0 || sym === C;
-      default: {
-        if (i === 0 && sym === C) return false;
-        const c = decided.slice(); c[i] = sym;
-        if (c.every(Boolean)) return c[0] !== c[1] || c[1] !== c[2] ? evaluate(c) === 'NONE' : false;
-        return true;
-      }
+  // ---------- ライン（行 0=上段 1=中段 2=下段 を左・中・右の順に） ----------
+  // 1 BET：中段 ／ 2 BET：中段＋右下がり ／ MAX BET：中段＋斜め2本
+  const LINES = [[1, 1, 1], [0, 1, 2], [2, 1, 0]];
+  const activeLines = () => LINES.slice(0, Math.max(1, Math.min(3, bet)));
+  // 役ごとの各リールの絵柄（チェリーは左リールだけ）
+  const ROLE_SYMS = { BIG: [S, S, S], REG: [S, S, B], GRAPE: [G, G, G], BELL: [L, L, L], CLOWN: [P, P, P], CHERRY: [C, null, null] };
+  const ROLE_ORDER = ['BIG', 'REG', 'CLOWN', 'BELL', 'GRAPE', 'CHERRY'];
+  const SLIP = 4; // STOP を押してから滑るのは最大4コマ（目押し）
+  // リール i を位置 p で止めたときに見える3コマ（上・中・下）
+  const windowOf = (i, p) => [STRIPS[i][mod(p, N)], STRIPS[i][mod(p + 1, N)], STRIPS[i][mod(p + 2, N)]];
+
+  // 止まった位置 stops（決まっていないリールは null）で、有効ラインにできている役 [{ role, line }]
+  function lineWins(stops, lines = activeLines()) {
+    const w = stops.map((p, i) => (p == null ? null : windowOf(i, p)));
+    const out = [];
+    for (const ln of lines) {
+      if (!w[0]) continue;
+      const c = ln.map((row, i) => (w[i] ? w[i][row] : null));
+      if (c[0] === C) { out.push({ role: 'CHERRY', line: ln }); continue; }
+      if (c.every(Boolean)) { const r = evaluate(c); if (r !== 'NONE') out.push({ role: r, line: ln }); }
     }
+    return out;
+  }
+  // outcome 以外の役ができていたらダメ
+  const clean = (stops) => lineWins(stops).every((x) => x.role === outcome);
+
+  // この先どのタイミングで残りのリールを押されても、ほかの役ができずに止められるか
+  const safeMemo = new Map();
+  function safe(stops) {
+    const rest = [0, 1, 2].filter((j) => stops[j] == null);
+    if (!rest.length) return true;
+    const key = `${outcome}|${activeLines().length}|${stops.join(',')}`;
+    if (safeMemo.has(key)) return safeMemo.get(key);
+    const res = rest.every((j) => {
+      for (let press = 0; press < N; press++) {
+        let ok = false;
+        for (let k = 0; k <= SLIP && !ok; k++) {
+          const s = stops.slice(); s[j] = mod(press - k, N);
+          ok = clean(s) && safe(s);
+        }
+        if (!ok) return false;
+      }
+      return true;
+    });
+    safeMemo.set(key, res);
+    return res;
+  }
+
+  // outcome の役がまだ揃いうる有効ラインの数（決まっているリールが役の絵柄と合っている）
+  function alive(stops) {
+    const need = ROLE_SYMS[outcome];
+    if (!need) return 0;
+    let n = 0;
+    for (const ln of activeLines()) {
+      let ok = true;
+      for (let i = 0; i < 3 && ok; i++) {
+        if (need[i] == null || stops[i] == null) continue;
+        if (windowOf(i, stops[i])[ln[i]] !== need[i]) ok = false;
+      }
+      if (ok && need.some((s, i) => s != null && stops[i] != null)) n++;
+    }
+    return n;
+  }
+
+  // リール i を押した位置 base から、どこに止めるか（最大 SLIP コマ滑らせて役を引き込む・はずす）
+  function chooseStop(i, base) {
+    const stops = reels.map((r) => r.stopAt);
+    let best = null;
+    for (let k = 0; k <= SLIP; k++) {
+      const s = stops.slice(); s[i] = mod(base - k, N);
+      if (!clean(s) || !safe(s)) continue;
+      const score = alive(s);
+      if (!best || score > best.score) best = { k, score };
+    }
+    if (best) return base - best.k;
+    // 念のため：どうしても無理なら、ほかの役ができない位置まで滑らせる
+    for (let k = SLIP + 1; k < N; k++) {
+      const s = stops.slice(); s[i] = mod(base - k, N);
+      if (clean(s)) return base - k;
+    }
+    return base;
   }
 
   // ---------- 表示 ----------
@@ -10099,6 +10174,7 @@ draw();
     $('cashNote').textContent = bonus ? 'ボーナス中は精算できません' : `${fmt(credit + bet)}枚 → ${fmt((credit + bet) * CONFIG.coinPerMedal)}コイン`;
     $('dcGames').textContent = dc.games; $('dcBig').textContent = dc.big;
     $('dcReg').textContent = dc.reg; $('dcTotal').textContent = dc.total;
+    if (typeof showLines === 'function') try { showLines(); } catch (e) {}
   }
 
   function applyConfig() {
@@ -10127,12 +10203,13 @@ draw();
     phase = 'spin'; payout = 0;
     report();
     clearHits();
+    reels.forEach((r) => { r.stopAt = null; });
     dc.games++; dc.total++;
     if (dc.total >= 300) achieve('slot-games300');
 
     if (bonus && bonus.ready) {
       outcome = bonus.type;
-      setMsg('ボーナス確定中！', 'STOP を押すだけで 7 が揃う！', 'fever');
+      setMsg('ボーナス確定中！', '7 を狙って止めよう！', 'fever');
     } else {
       const res = draw();
       if (res === 'BIG' || res === 'REG') {
@@ -10140,7 +10217,7 @@ draw();
         if (Math.random() < PRE_NOTICE) {
           bonus.ready = true; outcome = res;
           setTimeout(() => peka(), 160);
-          setMsg('ペカッ!! ボーナス確定！', 'STOP を押すだけで 7 が揃う！', 'fever');
+          setMsg('ペカッ!! ボーナス確定！', '7 を狙って止めよう！', 'fever');
         } else {
           bonus.late = true; outcome = 'NONE';
           setMsg(Math.random() < 0.5 ? '第3停止に注目…!?' : '回転中…', 'STOP で止めよう');
@@ -10164,24 +10241,24 @@ draw();
   function pressStop(i) {
     const r = reels[i];
     if (phase !== 'spin' || !r.spinning || !r.ready || r.stop) return;
-    const decided = reels.map((x) => x.final);
     const base = Math.floor(r.pos);
-    let pick = base;
-    for (let k = 0; k < N; k++) {
-      if (allowed(i, STRIPS[i][mod(base - k + 1, N)], decided)) { pick = base - k; break; }
-    }
+    const pick = chooseStop(i, base);
+    r.stopAt = mod(pick, N);
     r.final = STRIPS[i][mod(pick + 1, N)];
     const d = r.pos - pick;
     r.stop = { from: r.pos, to: pick, start: performance.now(), dur: Math.min(1300, Math.max(90, (3 * d / r.speed) * 1000)) };
     stopBtns[i].disabled = true;
     sfx.stop();
-    // リーチ（2つ止めて 7 が2つ並んだ）
-    const f = reels.map((x) => x.final);
-    if (f.filter(Boolean).length === 2 && f.filter((s) => s === S).length === 2) {
-      const rest = reels.find((x) => !x.final);
-      rest.el.classList.add('reach');
-      if (!bonus || !bonus.ready) setMsg('リーチ!!', '7 来い…！', bonus ? '' : '');
-      sfx.reach();
+    // リーチ（2つ止めて、有効ラインのどれかに 7 が2つ並んだ）
+    const st = reels.map((x) => x.stopAt);
+    if (st.filter((p) => p != null).length === 2) {
+      const j = st.findIndex((p) => p == null);
+      const reach = activeLines().some((ln) => ln.every((row, k) => k === j || windowOf(k, st[k])[row] === S));
+      if (reach) {
+        reels[j].el.classList.add('reach');
+        setMsg('リーチ!!', '7 を狙え…！', bonus && bonus.ready ? 'fever' : '');
+        sfx.reach();
+      }
     }
   }
 
@@ -10191,20 +10268,22 @@ draw();
   }
 
   function settle() {
-    const c = reels.map((r) => r.final);
-    const res = evaluate(c);
+    const wins = lineWins(reels.map((r) => r.stopAt));
+    // 役は1ゲーム1つ（複数ラインにできても払い出しは1回）
+    const res = ROLE_ORDER.find((k) => wins.some((x) => x.role === k)) || 'NONE';
+    const hitWins = wins.filter((x) => x.role === res);
     let win = 0;
-    if (res === 'BIG' || res === 'REG') {
+    if ((res === 'BIG' || res === 'REG') && bonus) {
       win = PAY[res] * bonus.bet;
       dc[res === 'BIG' ? 'big' : 'reg']++; dc.games = 0;
       achieve(res === 'BIG' ? 'slot-big' : 'slot-reg'); if (bonus.rainbow) achieve('slot-rainbow'); if (bonus.late) achieve('slot-late'); if (dc.big >= 3) achieve('slot-big3');
       bonus = null;
-      markHits(res);
+      markHits(hitWins);
       celebrate(res, win);
-    } else if (res !== 'NONE') {
+    } else if (res !== 'NONE' && res !== 'BIG' && res !== 'REG') {
       win = PAY[res] * bet;
       if (res === 'CLOWN') achieve('slot-clown');
-      markHits(res);
+      markHits(hitWins);
       sfx.small();
       const name = { CLOWN: '🤡 ピエロ', BELL: '🔔 ベル', GRAPE: '🍇 ぶどう', CHERRY: '🍒 チェリー' }[res];
       setMsg(`${name} +${win}枚`, bonus && bonus.ready ? 'ボーナス確定中！' : '次のゲームへ', 'win');
@@ -10212,9 +10291,12 @@ draw();
     } else if (bonus && bonus.late && !bonus.ready) {
       bonus.ready = true;
       peka(true);
-      setMsg('後告知ペカッ!!', '次のゲームで 7 が揃う！', 'fever');
+      setMsg('後告知ペカッ!!', '次のゲームから 7 を狙おう！', 'fever');
     } else if (bonus && bonus.ready) {
-      setMsg('ボーナス確定中！', 'レバーで 7 を揃えよう', 'fever');
+      setMsg(outcome === bonus.type ? '7 がはずれた…！' : 'ボーナス確定中！', 'ボーナスは持ち越し。もう一度 7 を狙おう', 'fever');
+    } else if (ROLE_SYMS[outcome]) {
+      const name = { CLOWN: '🤡 ピエロ', BELL: '🔔 ベル', GRAPE: '🍇 ぶどう', CHERRY: '🍒 チェリー' }[outcome];
+      setMsg(`${name} を取りこぼし…`, '目押しで狙ってみよう', 'warn');
     } else {
       setMsg(credit === 0 ? 'メダルがなくなりました' : 'ハズレ…', credit === 0 ? '「メダルを借りる」で続けよう' : 'W でもう1回');
     }
@@ -10226,11 +10308,38 @@ draw();
     report();
   }
 
-  function markHits(res) {
-    const cols = res === 'CHERRY' ? [0] : [0, 1, 2];
-    cols.forEach((i) => reels[i].strip.children[centerIndex(reels[i])].classList.add('hit'));
+  function markHits(wins) {
+    for (const { role, line } of wins) {
+      const cols = role === 'CHERRY' ? [0] : [0, 1, 2];
+      cols.forEach((i) => reels[i].strip.children[reels[i].stopAt + line[i]].classList.add('hit'));
+    }
+    flashLines(wins.map((x) => x.line));
   }
-  function clearHits() { document.querySelectorAll('.cell.hit').forEach((e) => e.classList.remove('hit')); }
+  function clearHits() {
+    document.querySelectorAll('.cell.hit').forEach((e) => e.classList.remove('hit'));
+    lineEls.forEach((e) => e.classList.remove('win'));
+  }
+
+  // 有効ラインの表示（中段・斜め2本。BET 数で光る本数が変わる）
+  const NS = 'http://www.w3.org/2000/svg';
+  const linesSvg = document.createElementNS(NS, 'svg');
+  linesSvg.setAttribute('class', 'paylines'); linesSvg.setAttribute('viewBox', '0 0 300 300'); linesSvg.setAttribute('preserveAspectRatio', 'none');
+  const lineEls = LINES.map((ln) => {
+    const e = document.createElementNS(NS, 'line');
+    const y = (row) => 50 + row * 100;
+    e.setAttribute('x1', 0); e.setAttribute('x2', 300);
+    e.setAttribute('y1', y(ln[0]) - (ln[2] - ln[0]) * 25); e.setAttribute('y2', y(ln[2]) + (ln[2] - ln[0]) * 25);
+    e.setAttribute('vector-effect', 'non-scaling-stroke');
+    linesSvg.appendChild(e);
+    return e;
+  });
+  document.querySelector('.reels-wrap').appendChild(linesSvg);
+  document.querySelector('.payline').style.display = 'none';
+  function showLines() {
+    const n = Math.max(1, Math.min(3, bet || lastBet));
+    lineEls.forEach((e, k) => e.classList.toggle('on', k < n));
+  }
+  function flashLines(lines) { lines.forEach((ln) => { const k = LINES.indexOf(ln); if (k >= 0) lineEls[k].classList.add('win'); }); }
 
   function lend(n = CONFIG.lendMedals) {
     const cost = n * CONFIG.coinPerMedal;
@@ -10698,7 +10807,7 @@ draw();
   }
   .reel::after {
     content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(180deg, rgba(14, 6, 10, 0.62) 0%, rgba(14, 6, 10, 0) 30%, rgba(14, 6, 10, 0) 70%, rgba(14, 6, 10, 0.62) 100%);
+    background: linear-gradient(180deg, rgba(14, 6, 10, 0.4) 0%, rgba(14, 6, 10, 0) 22%, rgba(14, 6, 10, 0) 78%, rgba(14, 6, 10, 0.4) 100%);
   }
   .strip-box { position: absolute; inset: 0; }
   .reel.land .strip-box { animation: land 0.18s ease-out; }
@@ -10725,6 +10834,10 @@ draw();
 
   .payline { position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; transform: translateY(-50%); pointer-events: none; z-index: 2;
     background: rgba(244, 63, 94, 0.85); box-shadow: 0 0 8px rgba(244, 63, 94, 0.9); }
+  .paylines { position: absolute; inset: 7px; width: calc(100% - 14px); height: calc(100% - 14px); pointer-events: none; z-index: 2; overflow: visible; }
+  .paylines line { stroke: rgb(244, 63, 94); stroke-width: 2.5; stroke-linecap: round; opacity: 0.8; filter: drop-shadow(0 0 4px rgba(244, 63, 94, 0.9)); }
+  .paylines line.win { stroke: #fbbf24; opacity: 1; animation: lineWin 0.4s ease-in-out 5 alternate; }
+  @keyframes lineWin { to { opacity: 0.25; } }
   .glass { position: absolute; inset: 7px; border-radius: 10px; pointer-events: none; z-index: 3;
     background: linear-gradient(165deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 32%); }
 
@@ -10950,7 +11063,9 @@ draw();
       <tr><td><span class="s-rp">REPLAY</span></td><td class="name">リプレイ</td><td class="mult" id="payREPLAY"></td></tr>
     </table>
     <ul class="notes">
-      <li>レバーを叩くとメダル3枚で1ゲーム。STOP で3つのリールを止めます（W：レバー、A・S・D：左・中・右）。役が揃うときは自動で引き込みます。</li>
+      <li>レバーを叩くとメダル3枚で1ゲーム。STOP で3つのリールを止めます（W：レバー、A・S・D：左・中・右）。</li>
+      <li>🎯 目押し：STOP を押してからリールが滑るのは最大4コマ。狙った絵柄が4コマ以内にあれば引き込まれます。遠いと取りこぼします。7 をはずしてもボーナスは揃うまで持ち越しです。</li>
+      <li>📐 ライン：中段＋斜め2本の3ライン。斜めに揃っても当たり！ チェリーは左リールのどこに止まっても当たり（払い出しは1ゲーム1回）。</li>
       <li>🍒・🍉でパワーランプが点灯することがあります。7つ全部光るとボーナス！ チェリーで「前兆ステージ」に入ると赤7が当たりやすくなります。</li>
       <li>ボーナスは1セットで <b id="setNote"></b>枚 ＋ メダル不要の4ゲーム。終わるとバトルで継続を判定します。</li>
       <li>継続率はオーラで決まります（白 40% → 青 → 黄 → 緑 → 赤 64%）。覚醒RUSH は 75%。負けても復活することも。どの技を選んでも継続率は同じです。</li>
@@ -11098,6 +11213,7 @@ draw();
   let phase = 'idle';            // idle | spin | battle | busy（演出中）
   let outcome = 'NONE';          // このゲームで揃える役
   let pending = null;            // 止まったあとに始まるボーナス
+  let held = null;               // 当たっているのに 7 を揃えられなかったボーナス（'BLUE7' | 'RED7'）。揃うまで持ち越し
   let paused = false;
   // Chatter の中で動くとき：メダルの数はアプリが記録する（増減を知らせ、貸し出し・精算はアプリに頼む）
   let ready = !embedded, casinoOn = true, busy = false, known = 0;
@@ -11137,14 +11253,100 @@ draw();
     return 'NONE';
   }
 
-  function allowed(i, sym, decided) {
-    if (outcome === 'CHERRY') return i !== 0 || sym === CH;
-    if (LINE[outcome]) return sym === LINE[outcome];
-    if (i === 0 && sym === CH) return false;
-    const c = decided.slice(); c[i] = sym;
-    if (c.every(Boolean)) return evaluate(c) === 'NONE';
-    return true;
+  // ---------- 目押しと斜めライン ----------
+  // ライン（行 0=上段 1=中段 2=下段 を左・中・右の順に）。3枚がけなので中段＋斜め2本がいつも有効
+  const LINES = [[1, 1, 1], [0, 1, 2], [2, 1, 0]];
+  const ROLE_SYMS = { BLUE7: [B7, B7, B7], RED7: [R7, R7, R7], MELON: [ME, ME, ME], BELL: [BE, BE, BE], REPLAY: [RP, RP, RP], CHERRY: [CH, null, null] };
+  const ROLE_ORDER = ['BLUE7', 'RED7', 'MELON', 'BELL', 'CHERRY', 'REPLAY'];
+  const SLIP = 4; // STOP を押してから滑るのは最大4コマ
+  const target = () => (outcome === 'FREEZE' ? 'BLUE7' : outcome); // このゲームで揃えてよい役
+  const windowOf = (i, p) => [STRIPS[i][mod(p, N)], STRIPS[i][mod(p + 1, N)], STRIPS[i][mod(p + 2, N)]];
+
+  // 止まった位置 stops（決まっていないリールは null）で、ラインにできている役 [{ role, line }]
+  function lineWins(stops) {
+    const w = stops.map((p, i) => (p == null ? null : windowOf(i, p)));
+    const out = [];
+    if (!w[0]) return out;
+    for (const ln of LINES) {
+      const c = ln.map((row, i) => (w[i] ? w[i][row] : null));
+      if (c[0] === CH) { out.push({ role: 'CHERRY', line: ln }); continue; }
+      if (c.every(Boolean)) { const r = evaluate(c); if (r !== 'NONE') out.push({ role: r, line: ln }); }
+    }
+    return out;
   }
+  const clean = (stops) => { const t = target(); return lineWins(stops).every((x) => x.role === t); };
+
+  // この先どのタイミングで残りのリールを押されても、ほかの役ができずに止められるか
+  const safeMemo = new Map();
+  function safe(stops) {
+    const rest = [0, 1, 2].filter((j) => stops[j] == null);
+    if (!rest.length) return true;
+    const key = `${target()}|${stops.join(',')}`;
+    if (safeMemo.has(key)) return safeMemo.get(key);
+    const res = rest.every((j) => {
+      for (let press = 0; press < N; press++) {
+        let ok = false;
+        for (let k = 0; k <= SLIP && !ok; k++) {
+          const s = stops.slice(); s[j] = mod(press - k, N);
+          ok = clean(s) && safe(s);
+        }
+        if (!ok) return false;
+      }
+      return true;
+    });
+    safeMemo.set(key, res);
+    return res;
+  }
+
+  // 揃えてよい役がまだ揃いうるラインの数
+  function alive(stops) {
+    const need = ROLE_SYMS[target()];
+    if (!need) return 0;
+    let n = 0;
+    for (const ln of LINES) {
+      let ok = true;
+      for (let i = 0; i < 3 && ok; i++) {
+        if (need[i] == null || stops[i] == null) continue;
+        if (windowOf(i, stops[i])[ln[i]] !== need[i]) ok = false;
+      }
+      if (ok && need.some((s, i) => s != null && stops[i] != null)) n++;
+    }
+    return n;
+  }
+
+  // リール i を押した位置 base から、どこに止めるか（最大 SLIP コマ滑らせて役を引き込む・はずす）
+  function chooseStop(i, base) {
+    const stops = reels.map((r) => r.stopAt);
+    let best = null;
+    for (let k = 0; k <= SLIP; k++) {
+      const s = stops.slice(); s[i] = mod(base - k, N);
+      if (!clean(s) || !safe(s)) continue;
+      const score = alive(s);
+      if (!best || score > best.score) best = { k, score };
+    }
+    if (best) return base - best.k;
+    for (let k = SLIP + 1; k < N; k++) {
+      const s = stops.slice(); s[i] = mod(base - k, N);
+      if (clean(s)) return base - k;
+    }
+    return base;
+  }
+
+  // 有効ラインの表示
+  const NS = 'http://www.w3.org/2000/svg';
+  const linesSvg = document.createElementNS(NS, 'svg');
+  linesSvg.setAttribute('class', 'paylines'); linesSvg.setAttribute('viewBox', '0 0 300 300'); linesSvg.setAttribute('preserveAspectRatio', 'none');
+  const lineEls = LINES.map((ln) => {
+    const e = document.createElementNS(NS, 'line');
+    const y = (row) => 50 + row * 100;
+    e.setAttribute('x1', 0); e.setAttribute('x2', 300);
+    e.setAttribute('y1', y(ln[0]) - (ln[2] - ln[0]) * 25); e.setAttribute('y2', y(ln[2]) + (ln[2] - ln[0]) * 25);
+    e.setAttribute('vector-effect', 'non-scaling-stroke');
+    linesSvg.appendChild(e);
+    return e;
+  });
+  document.querySelector('.reels-wrap').appendChild(linesSvg);
+  document.querySelector('.payline').style.display = 'none';
 
   // ---------- 表示 ----------
   function setMsg(a, b = '', mode = '') {
@@ -11193,8 +11395,8 @@ draw();
     lever.disabled = !canPlay || (!b && credit < BET);
     lever.classList.toggle('ready', canPlay && (b || credit >= BET));
     $('lendBtn').disabled = !idle || !ready || busy || !casinoOn || coins < CONFIG.lendMedals * CONFIG.coinPerMedal;
-    $('cashBtn').disabled = !idle || !ready || busy || credit === 0 || !!b;
-    $('cashNote').textContent = b ? 'ボーナス中は精算できません' : `${fmt(credit)}枚 → ${fmt(credit * CONFIG.coinPerMedal)}コイン`;
+    $('cashBtn').disabled = !idle || !ready || busy || credit === 0 || !!b || !!held;
+    $('cashNote').textContent = b || held ? 'ボーナス中は精算できません' : `${fmt(credit)}枚 → ${fmt(credit * CONFIG.coinPerMedal)}コイン`;
     $('battle').classList.toggle('show', phase === 'battle');
     renderStars();
   }
@@ -11223,6 +11425,12 @@ draw();
     } else {
       credit -= BET;
       report();
+      if (held) {
+        outcome = held;
+        setMsg('ボーナス確定中！', held === 'BLUE7' ? '青い 7 を狙え！' : '赤い 7 を狙え！', 'win');
+        startSpin();
+        return;
+      }
       outcome = drawNormal(st, CONFIG.setting, rnd);
       if (outcome === 'FREEZE') { freeze(); return; }
       if (outcome === 'BLUE7') { showCutin('🐉 竜7 降臨!! 🐉', 'rainbow'); shake(); sfx.peka(); setMsg('激アツ!!', '青い 7 を揃えろ！', 'win'); }
@@ -11237,7 +11445,7 @@ draw();
     phase = 'spin';
     sfx.lever();
     reels.forEach((r, i) => {
-      r.spinning = true; r.ready = false; r.stop = null; r.final = null;
+      r.spinning = true; r.ready = false; r.stop = null; r.final = null; r.stopAt = null;
       r.el.classList.add('spinning'); r.el.classList.remove('reach');
       setTimeout(() => { if (r.spinning && !r.stop) { r.ready = true; stopBtns[i].disabled = false; } }, 320 + i * 60);
     });
@@ -11254,7 +11462,7 @@ draw();
       el.classList.remove('show');
       showCutin('覚醒RUSH 確定!!', 'rainbow');
       burst(innerWidth / 2, innerHeight * 0.4, 90, 'confetti');
-      setMsg('フリーズ!! 覚醒RUSH 確定！', 'STOP を押すだけで青い 7 が揃う');
+      setMsg('フリーズ!! 覚醒RUSH 確定！', '青い 7 を狙え！');
       startSpin();
     }, 2000);
   }
@@ -11262,23 +11470,22 @@ draw();
   function pressStop(i) {
     const r = reels[i];
     if (phase !== 'spin' || !r.spinning || !r.ready || r.stop) return;
-    const decided = reels.map((x) => x.final);
     const base = Math.floor(r.pos);
-    let pick = base;
-    for (let k = 0; k < N; k++) {
-      if (allowed(i, STRIPS[i][mod(base - k + 1, N)], decided)) { pick = base - k; break; }
-    }
+    const pick = chooseStop(i, base);
+    r.stopAt = mod(pick, N);
     r.final = STRIPS[i][mod(pick + 1, N)];
     const d = r.pos - pick;
     r.stop = { from: r.pos, to: pick, start: performance.now(), dur: Math.min(1300, Math.max(90, (3 * d / r.speed) * 1000)) };
     stopBtns[i].disabled = true;
     sfx.stop();
-    const f = reels.map((x) => x.final);
-    if (f.filter(Boolean).length === 2) {
-      const sev = f.filter((s) => s === B7 || s === R7);
-      if (sev.length === 2 && sev[0] === sev[1]) {
-        reels.find((x) => !x.final).el.classList.add('reach');
-        setMsg('テンパイ!!', '最後のリールを止めろ！', 'win');
+    // テンパイ（2つ止めて、どれかのラインに同じ色の 7 が2つ並んだ）
+    const s = reels.map((x) => x.stopAt);
+    if (s.filter((p) => p != null).length === 2) {
+      const j = s.findIndex((p) => p == null);
+      const ten = LINES.some((ln) => [B7, R7].some((sv) => ln.every((row, k) => k === j || windowOf(k, s[k])[row] === sv)));
+      if (ten) {
+        reels[j].el.classList.add('reach');
+        setMsg('テンパイ!!', '最後のリールで 7 を狙え！', 'win');
         sfx.reach();
       }
     }
@@ -11291,22 +11498,41 @@ draw();
 
   const NAMES = { CHERRY: '🍒 チェリー', MELON: '🍉 スイカ', BELL: '🔔 ベル', REPLAY: 'リプレイ' };
   function settle() {
-    const c = reels.map((r) => r.final);
-    const res = evaluate(c);
+    const wins = lineWins(reels.map((r) => r.stopAt));
+    // 役は1ゲーム1つ（複数ラインにできても払い出しは1回）
+    const res = ROLE_ORDER.find((k) => wins.some((x) => x.role === k)) || 'NONE';
+    const hitWins = wins.filter((x) => x.role === res);
+    const hit = res === target();   // 当たった役を揃えられたか（はずれのときも true）
     phase = 'idle';
     stopBtns.forEach((b) => (b.disabled = true));
     if (st.bonus) {
-      const ev = applyBonus(st, outcome, rnd);
-      win(ev.pay, res);
-      if (ev.auraUp) { setAura(); setMsg(`${NAMES[res] || ''} +${ev.pay}枚`, `オーラが${AURA_INFO[st.aura].name}に！ 継続率アップ`, 'win'); }
-      else setMsg(`${NAMES[res] || ''} +${ev.pay}枚`, ev.battle ? 'バトル発生!!' : `あと ${st.bonus.left}G でバトル！`, 'win');
+      const ev = applyBonus(st, hit ? outcome : 'NONE', rnd);
+      win(ev.pay, hitWins);
+      const head = hit ? `${NAMES[res] || ''} +${ev.pay}枚` : `${NAMES[outcome] || ''} を取りこぼし…`;
+      if (ev.auraUp) { setAura(); setMsg(head, `オーラが${AURA_INFO[st.aura].name}に！ 継続率アップ`, 'win'); }
+      else setMsg(head, ev.battle ? 'バトル発生!!' : `あと ${st.bonus.left}G でバトル！`, hit ? 'win' : 'warn');
       if (ev.battle) { phase = 'busy'; setTimeout(startBattle, 700); }
       update({ tween: true });
       report();
       return;
     }
-    const ev = applyNormal(st, outcome === 'FREEZE' ? 'BLUE7' : outcome, CONFIG.setting, rnd);
-    if (ev.pay) win(ev.pay, res);
+    // ボーナスの 7 を揃えられなかった：揃うまで持ち越し
+    if (!hit && (target() === 'BLUE7' || target() === 'RED7')) {
+      held = target();
+      setMsg('7 がはずれた…！', 'ボーナスは持ち越し。もう一度 7 を狙おう', 'win');
+      update();
+      return;
+    }
+    if (hit) held = null;
+    const ev = applyNormal(st, hit ? target() : 'NONE', CONFIG.setting, rnd);
+    if (ev.pay) win(ev.pay, hitWins);
+    if (!hit && !ev.start) {
+      setMsg(`${NAMES[outcome] || ''} を取りこぼし…`, '目押しで狙ってみよう', 'warn');
+      if (ev.cz === 'out') setMsg(`${NAMES[outcome] || ''} を取りこぼし…`, '通常ステージへ', 'warn');
+      update();
+      report();
+      return;
+    }
     if (ev.start) {
       phase = 'busy';
       update({ tween: ev.pay > 0 });
@@ -11327,10 +11553,10 @@ draw();
     report();
   }
 
-  function win(n, res) {
+  function win(n, wins) {
     if (!n) return;
     credit += n; payout += n;
-    markHits(res);
+    markHits(wins);
     sfx.small();
     burst(innerWidth / 2, innerHeight * 0.55, n >= 10 ? 24 : 10, 'coin');
   }
@@ -11396,11 +11622,17 @@ draw();
     }, 1100);
   }
 
-  function markHits(res) {
-    const cols = res === 'CHERRY' ? [0] : res === 'NONE' ? [] : [0, 1, 2];
-    cols.forEach((i) => reels[i].strip.children[centerIndex(reels[i])].classList.add('hit'));
+  function markHits(wins) {
+    for (const { role, line } of wins) {
+      const cols = role === 'CHERRY' ? [0] : [0, 1, 2];
+      cols.forEach((i) => reels[i].strip.children[reels[i].stopAt + line[i]].classList.add('hit'));
+      lineEls[LINES.indexOf(line)].classList.add('win');
+    }
   }
-  function clearHits() { document.querySelectorAll('.cell.hit').forEach((e) => e.classList.remove('hit')); }
+  function clearHits() {
+    document.querySelectorAll('.cell.hit').forEach((e) => e.classList.remove('hit'));
+    lineEls.forEach((e) => e.classList.remove('win'));
+  }
 
   function lend(n = CONFIG.lendMedals) {
     const cost = n * CONFIG.coinPerMedal;
