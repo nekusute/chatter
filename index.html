@@ -879,6 +879,10 @@ const firebaseConfig = {
           <div id="board-posts" class="flex-1 min-h-0 overflow-y-auto scroll-thin bg-white"></div>
           <form id="board-composer" class="relative border-t border-slate-100 bg-white px-3 sm:px-4 pt-3 safe-bottom shrink-0">
             <div id="board-reply-bar" class="max-w-3xl mx-auto mb-2 flex items-center gap-2" hidden></div>
+            <div class="max-w-3xl mx-auto mb-2 flex items-center gap-2 px-1">
+              <label for="board-name" class="shrink-0 text-xs font-semibold text-slate-500">名前</label>
+              <input id="board-name" maxlength="20" autocomplete="off" class="min-w-0 flex-1 sm:flex-none sm:w-56 px-3 py-1.5 rounded-xl bg-slate-100 border border-transparent text-sm outline-none transition focus:bg-white focus:border-indigo-300 placeholder:text-slate-400" placeholder="風吹けば名無し" />
+            </div>
             <div class="max-w-3xl mx-auto flex items-end gap-2">
               <div class="flex-1 min-w-0 bg-slate-100 rounded-3xl px-4 py-2.5 border border-transparent transition focus-within:bg-white focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-500/15">
                 <textarea id="board-input" rows="1" maxlength="2000" class="block w-full resize-none bg-transparent outline-none text-base leading-6 max-h-40 placeholder:text-slate-400" placeholder="書き込む（「>>番号」で書き込みを指せます）"></textarea>
@@ -19176,6 +19180,18 @@ draw();
     // スレッドを立てた人と管理者はスレッドごと削除できる（firestore.rules の boards と合わせる）
     // ============================================================
     const BOARD_TITLE_MAX = 50, BOARD_TEXT_MAX = 2000, BOARD_POST_MAX = 1000, BOARD_LIST_LIMIT = 100;
+    // 書き込みの名前：任意（BOARD_NAME_MAX 文字まで）。空欄なら BOARD_DEFAULT_NAME。ユーザー名・ID・アイコンは出さない（管理者だけ @ID が見える）
+    const BOARD_NAME_MAX = 20, BOARD_DEFAULT_NAME = "風吹けば名無し";
+    const boardName = (d) => (typeof d?.name === "string" && d.name.trim()) || BOARD_DEFAULT_NAME;
+    // 前回使った名前（この端末に保存）
+    const savedBoardName = () => String(store.get("chatter.boardName") || "").slice(0, BOARD_NAME_MAX);
+    function boardNameField(name) {
+      const v = String(name ?? "").trim().slice(0, BOARD_NAME_MAX);
+      store.set("chatter.boardName", v);
+      return v ? { name: v } : {};
+    }
+    // 名前の横に出す、匿名のアイコン（だれのアイコンも使わない）
+    const boardAvatar = () => `<div class="w-6 h-6 shrink-0 rounded-full bg-slate-200 text-slate-500 grid place-items-center">${icon("user", "w-3.5 h-3.5")}</div>`;
     const board = {
       threads: [], loaded: false, error: false, unsub: null, // 一覧（最後に書き込まれた順に BOARD_LIST_LIMIT 件）
       openId: null, thread: null, posts: [], postsLoaded: false, unsubThread: null, unsubPosts: null, // 開いているスレッド
@@ -19253,7 +19269,7 @@ draw();
             <div class="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br ${gradientOf(t.id)} text-white grid place-items-center shadow-sm">${icon("board", "w-6 h-6")}</div>
             <div class="min-w-0 flex-1">
               <div class="font-semibold truncate ${unread ? "text-slate-900" : "text-slate-800"}">${esc(t.title)}</div>
-              <div class="text-xs text-slate-400 truncate">${esc(userName(t.authorId))} ・ ${Number(t.postCount) || 0}件 ・ ${esc(relTime(t.lastAt))}</div>
+              <div class="text-xs text-slate-400 truncate">${esc(boardName(t))} ・ ${Number(t.postCount) || 0}件 ・ ${esc(relTime(t.lastAt))}</div>
             </div>
             ${unread ? `<span class="shrink-0 w-2.5 h-2.5 rounded-full bg-rose-500" title="新しい書き込み"></span>` : ""}
           </button>`;
@@ -19270,6 +19286,7 @@ draw();
         if (board.openId) board.drafts[board.openId] = $("#board-input").value;
         Object.assign(board, { openId: id, thread: board.threads.find((t) => t.id === id) || null, posts: [], postsLoaded: false, replyTo: null, rendered: false, stickBottom: false });
         $("#board-input").value = board.drafts[id] || "";
+        $("#board-name").value = savedBoardName();
         $("#board-posts").innerHTML = `<div class="h-full grid place-items-center text-indigo-500">${spinner("w-8 h-8 border-[3px]")}</div>`;
         board.unsubThread = onSnapshot(doc(db, "boards", id), (s) => {
           if (board.openId !== id) return;
@@ -19364,13 +19381,13 @@ draw();
 
     function boardPostHtml(p, children) {
       const me = state.me.id;
-      const name = userName(p.authorId);
+      const name = boardName(p);
       const isOwner = p.authorId === board.thread?.authorId;
       const canDel = !p.deleted && (p.authorId === me || isBoardAdmin());
       const parent = p.replyTo ? board.posts.find((x) => x.no === p.replyTo) : null;
       const quote = p.replyTo ? `
         <button type="button" data-action="board-jump" data-no="${p.replyTo}" title="返信先の書き込みへ移動" class="mt-2 block w-full max-w-full text-left px-3 py-1.5 rounded-lg border-l-[3px] border-indigo-400 bg-slate-100 hover:bg-slate-200/70 text-[13px] leading-snug transition">
-          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${p.replyTo}${parent ? ` ${esc(userName(parent.authorId))}` : ""}</span>
+          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${p.replyTo}${parent ? ` ${esc(boardName(parent))}` : ""}</span>
           <span class="block truncate text-slate-500">${esc(boardSnippet(parent))}</span>
         </button>` : "";
       const body = p.deleted
@@ -19384,9 +19401,11 @@ draw();
         <article id="board-post-${p.no}" class="px-4 sm:px-6 py-3.5 border-b border-slate-100 transition-colors duration-700">
           <div class="flex items-center gap-2 min-w-0">
             <span class="shrink-0 text-xs font-bold tabular-nums ${p.no === 1 ? "text-amber-600" : "text-indigo-600"}">${p.no}</span>
-            ${avatar(p.authorId, name, "w-6 h-6 text-[10px]")}
-            <span class="font-semibold text-sm text-slate-800 truncate${nameCls(p.authorId)}">${esc(name)}</span>
+            ${boardAvatar()}
+            <span class="font-semibold text-sm ${p.name ? "text-slate-800" : "text-emerald-700"} truncate">${esc(name)}</span>
             ${isOwner ? `<span class="shrink-0 px-1.5 py-px rounded-md bg-amber-100 text-amber-700 text-[10px] font-semibold">スレ主</span>` : ""}
+            ${p.authorId === me ? `<span class="shrink-0 px-1.5 py-px rounded-md bg-indigo-50 text-indigo-600 text-[10px] font-semibold" title="自分にだけ見えます">あなた</span>` : ""}
+            ${isBoardAdmin() && p.authorId !== me ? `<span class="shrink-0 text-[10px] text-slate-400 truncate" title="管理者にだけ見えます">@${esc(p.authorId)}</span>` : ""}
             <span class="ml-auto shrink-0 text-[11px] text-slate-400 tabular-nums">${esc(boardTime(p.createdAt))}</span>
           </div>
           ${quote}${body}
@@ -19417,7 +19436,7 @@ draw();
         <div class="max-w-3xl mx-auto">
           <div class="px-4 sm:px-6 pt-5 pb-3 border-b border-slate-100">
             <h2 class="text-lg font-bold text-slate-900 break-words">${esc(t?.title || "")}</h2>
-            <p class="text-xs text-slate-400 mt-0.5">${t ? `${esc(userName(t.authorId))} が ${esc(boardTime(t.createdAt))} に作成` : ""}</p>
+            <p class="text-xs text-slate-400 mt-0.5">${t ? `${esc(boardName(t))} が ${esc(boardTime(t.createdAt))} に作成` : ""}</p>
           </div>
           ${board.posts.map((p) => boardPostHtml(p, children.get(p.no) || [])).join("")}
           ${full ? `<p class="px-4 py-5 text-center text-sm text-slate-500">書き込みが ${BOARD_POST_MAX} 件に達したため、このスレッドにはもう書き込めません。</p>` : ""}
@@ -19444,7 +19463,7 @@ draw();
       bar.hidden = false;
       bar.innerHTML = `
         <div class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-100 border-l-[3px] border-indigo-400 text-[13px] leading-snug">
-          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${board.replyTo}${p ? ` ${esc(userName(p.authorId))}` : ""} に返信</span>
+          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${board.replyTo}${p ? ` ${esc(boardName(p))}` : ""} に返信</span>
           <span class="block truncate text-slate-500">${esc(boardSnippet(p))}</span>
         </div>
         <button type="button" data-action="board-cancel-reply" class="icon-btn w-9 h-9 shrink-0" aria-label="返信をやめる">${icon("x", "w-4 h-4")}</button>`;
@@ -19477,6 +19496,7 @@ draw();
       if (!id || !text || board.sending || isRestricted(state.me)) return;
       if (text.length > BOARD_TEXT_MAX) { toast(`書き込みは ${BOARD_TEXT_MAX} 文字までです`, "error"); return; }
       const replyTo = board.replyTo;
+      const nameField = boardNameField($("#board-name").value);
       board.sending = true;
       updateBoardSendBtn();
       try {
@@ -19488,7 +19508,7 @@ draw();
           if (n > BOARD_POST_MAX) throw Object.assign(new Error(`書き込みが ${BOARD_POST_MAX} 件に達したため、このスレッドにはもう書き込めません`), { code: "board/full" });
           tx.update(ref, { postCount: n, lastAt: serverTimestamp(), lastBy: state.me.id });
           tx.set(doc(db, "boards", id, "posts", String(n)), {
-            no: n, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: replyTo && replyTo < n ? replyTo : null,
+            no: n, ...nameField, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: replyTo && replyTo < n ? replyTo : null,
           });
         });
         if (board.openId === id) {
@@ -19513,11 +19533,15 @@ draw();
     function openCreateBoard() {
       if (isRestricted(state.me)) return;
       openModal(`
-        ${modalHead("スレッドを立てる", "掲示板はログインしているすべてのユーザーが読めます")}
+        ${modalHead("スレッドを立てる", "掲示板はログインしているすべてのユーザーが読めます。ユーザー名・IDは表示されません")}
         <form id="form-board-create" class="px-6 pb-6 space-y-4">
           <div>
             <label class="label" for="bc-title">タイトル</label>
             <input id="bc-title" name="title" class="input" maxlength="${BOARD_TITLE_MAX}" required autofocus placeholder="例: 数学の小テストの答え" />
+          </div>
+          <div>
+            <label class="label" for="bc-name">名前 <span class="font-normal text-slate-400">（空欄なら「${BOARD_DEFAULT_NAME}」）</span></label>
+            <input id="bc-name" name="name" class="input" maxlength="${BOARD_NAME_MAX}" value="${esc(savedBoardName())}" placeholder="${BOARD_DEFAULT_NAME}" autocomplete="off" />
           </div>
           <div>
             <label class="label" for="bc-text">本文（1番目の書き込み）</label>
@@ -19527,17 +19551,18 @@ draw();
           <button type="submit" class="btn-primary w-full">${icon("plus", "w-5 h-5")}立てる</button>
         </form>`);
     }
-    async function createBoard(title, text) {
+    async function createBoard(title, text, name) {
       title = String(title ?? "").trim();
       text = String(text ?? "").trim();
       if (!title) throw new Error("タイトルを入力してください");
       if (title.length > BOARD_TITLE_MAX) throw new Error(`タイトルは ${BOARD_TITLE_MAX} 文字までです`);
       if (!text) throw new Error("本文を入力してください");
       if (text.length > BOARD_TEXT_MAX) throw new Error(`本文は ${BOARD_TEXT_MAX} 文字までです`);
+      const nameField = boardNameField(name);
       const ref = doc(collection(db, "boards"));
       const b = writeBatch(db);
-      b.set(ref, { title, authorId: state.me.id, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastBy: state.me.id, postCount: 1 });
-      b.set(doc(db, "boards", ref.id, "posts", "1"), { no: 1, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: null });
+      b.set(ref, { title, ...nameField, authorId: state.me.id, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastBy: state.me.id, postCount: 1 });
+      b.set(doc(db, "boards", ref.id, "posts", "1"), { no: 1, ...nameField, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: null });
       await b.commit();
       closeModal();
       toast("スレッドを立てました");
@@ -30870,7 +30895,7 @@ draw();
       "form-profile": (fd) => updateName(fd.get("name")),
       "form-bio": (fd) => updateBio(fd.get("bio")),
       "form-create-group": (fd) => createGroup(fd.get("name"), fd.getAll("members")),
-      "form-board-create": (fd) => createBoard(fd.get("title"), fd.get("text")),
+      "form-board-create": (fd) => createBoard(fd.get("title"), fd.get("text"), fd.get("name")),
       "form-ww-create": (fd) => wwCreate(fd),
       "form-ww-settings": (fd) => wwSaveSettings(fd),
       "form-ww-pass": (fd) => wwJoinWith(String(fd.get("gid") || ""), String(fd.get("pass") || "").trim()),
