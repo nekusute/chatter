@@ -14977,7 +14977,10 @@ draw();
   }
 
   // ---------- 3段クルーン ----------
-  // 皿 i（0〜2）の玉：{ stage, hit（結果）, hole（落ちる穴）, tease（当たり穴で止まってから弾かれる）, t, dur, a0, turns }
+  // 皿 i（0〜2）の玉：{ stage, hit（結果）, hole（かかる穴）, tease（当たり穴にかかってから弾かれる）, t, dur, a0, turns }
+  // 動き：皿を回る（dur）→ 穴にかかって縁を回る（HANG）→ 当たりは穴に落ちて次の段へ（SINK）、外れは弾かれる（KICK）
+  const HANG = [700, 900, 1500], SINK = 380, KICK = 520;
+  const dishTotal = (b) => b.dur + HANG[b.stage] + (b.hit ? SINK : KICK);
   let dishBalls = [], wait3 = [];
   const dishGeo = (i) => { const r = Math.min(KW / 6.6, KH * 0.42); return [KW * (0.17 + i * 0.33), KH * 0.5, r]; };
   const holeAngle = (i, k) => Math.PI / 2 + (k * Math.PI * 2) / HOLES[i]; // 当たり穴（k = 0）はいちばん下
@@ -14991,9 +14994,9 @@ draw();
     if (i === 2 && dishBalls.some((b) => b.stage === 2)) { wait3.push(1); return; }
     const n = HOLES[i];
     let hole = hit ? 0 : 1 + Math.floor(Math.random() * (n - 1));
-    // 外れの一部は、当たり穴で止まりかけてから隣の穴へ（焦らし）。3段目は多めに
+    // 外れの一部は、当たり穴にかかってから弾かれる（焦らし）。3段目は多めに
     const tease = !hit && Math.random() < [0.12, 0.2, 0.4][i];
-    if (tease) hole = Math.random() < 0.5 ? 1 : n - 1;
+    if (tease) hole = 0;
     const dur = [1300, 1900, 3600][i] + Math.random() * 300;
     dishBalls.push({ stage: i, hit, hole, tease, t: 0, dur, a0: Math.random() * Math.PI * 2, turns: 2 + Math.floor(Math.random() * 2) + i, said: false });
     if (i === 2) {
@@ -15004,28 +15007,39 @@ draw();
     for (let k = dishBalls.length - 1; k >= 0; k--) {
       const b = dishBalls[k];
       b.t += dt * 1000;
-      const total = b.dur + (b.tease ? 1200 : 0);
-      if (b.stage === 2 && !b.said && b.t > b.dur * 0.72 && (b.hit || b.tease)) { b.said = true; cutin('', '落ちるっ…！', false); sfx.tension(); }
-      if (b.t >= total) { dishBalls.splice(k, 1); finishDish(b); }
+      if (b.stage === 2 && !b.said && b.t > b.dur && (b.hit || b.tease)) { b.said = true; cutin('', '落ちるっ…！', false); sfx.tension(); }
+      if (b.t >= dishTotal(b)) { dishBalls.splice(k, 1); finishDish(b); }
     }
   }
+  // 位置と大きさの倍率 [x, y, scale]
   function dishPos(b) {
-    const [cx, cy, R] = dishGeo(b.stage), n = HOLES[b.stage];
-    const hr = R * 0.62;
-    const tgtHit = holeAngle(b.stage, 0), tgt = holeAngle(b.stage, b.hole);
-    const first = b.tease ? tgtHit : tgt;
+    const [cx, cy, R] = dishGeo(b.stage);
+    const hr = R * 0.62, land = holeAngle(b.stage, b.hole);
+    const hx = cx + Math.cos(land) * hr, hy = cy + Math.sin(land) * hr;
     if (b.t < b.dur) {
       const f = b.t / b.dur, e = 1 - Math.pow(1 - f, 2.2);
-      const end = first + Math.PI * 2 * b.turns;
+      const end = land + Math.PI * 2 * b.turns;
       let start = b.a0; while (start > end) start -= Math.PI * 2;
       const a = start + (end - start) * e, r = R * 0.9 - (R * 0.9 - hr) * Math.pow(f, 1.6);
-      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1];
     }
-    const u = b.t - b.dur;
-    if (u < 700) { const w = Math.sin(u / 40) * 0.05 * (1 - u / 700); return [cx + Math.cos(tgtHit + w) * hr, cy + Math.sin(tgtHit + w) * hr]; }
-    const f = Math.min(1, (u - 700) / 500), dir = b.hole === 1 ? 1 : -1;
-    const a = tgtHit + dir * (Math.PI * 2 / n) * f, r = hr + Math.sin(f * Math.PI) * R * 0.12;
-    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    const hang = HANG[b.stage], u = b.t - b.dur;
+    if (u < hang) {
+      // 穴の縁をくるくる回る。だんだん小さく速く（落ちそうで落ちない）
+      const f = u / hang, rr = R * 0.07 * (1 - f * 0.55), a = land + Math.PI + u / (70 - f * 35);
+      return [hx + Math.cos(a) * rr, hy + Math.sin(a) * rr, 1];
+    }
+    const v = u - hang;
+    if (b.hit) {
+      // 穴に吸い込まれる
+      const f = Math.min(1, v / SINK);
+      return [hx, hy, Math.max(0.05, 1 - f)];
+    }
+    // 弾かれて皿の上を跳ねる
+    const f = Math.min(1, v / KICK), dir = b.kickDir || (b.kickDir = Math.random() < 0.5 ? 1 : -1);
+    const a = land + dir * (Math.PI * 2 / HOLES[b.stage]) * 1.3 * f;
+    const r = hr + Math.sin(f * Math.PI) * R * 0.18 - (hr - R * 0.4) * f;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1 - f * 0.35];
   }
   function finishDish(b) {
     const i = b.stage;
@@ -15075,7 +15089,7 @@ draw();
       ctx.fillText(`${i + 1}段目 ${n}穴`, cx, 3);
       if (i === 2 && wait3.length) { ctx.textBaseline = 'bottom'; ctx.fillText(`保留 ${wait3.length}`, cx, KH - 2); }
     }
-    for (const b of dishBalls) { const [x, y] = dishPos(b); drawBall(x, y, Math.max(3, dishGeo(b.stage)[2] * 0.07), ctx); }
+    for (const b of dishBalls) { const [x, y, sc] = dishPos(b); drawBall(x, y, Math.max(3, dishGeo(b.stage)[2] * 0.07) * sc, ctx); }
   }
 
   // ---------- 大当たり ----------
@@ -18744,7 +18758,7 @@ draw();
       subscribeWallet();       // Chatterコインとデコレーション
       subscribeLoan();         // 銀行からの借金と、借りたいという希望
       subscribeChampions();    // 各ゲームのランキング1位（王冠の表示）
-      wwResume();              // 人狼：前に入っていた部屋の続き（フェーズを進める・ボットを動かすため）
+      wwResume();              // 人狼：前に入っていた部屋の続き（フェーズを進めるため）
       subscribeBoards();       // 掲示板のスレッドの一覧（新しい書き込みの印のため）
     }
 
@@ -21739,7 +21753,7 @@ draw();
       const mine = ww.gid && G && ["lobby", "playing"].includes(G.status) && (wwIn(G) || wwSpect(G));
       const status = mine
         ? (G.status === "lobby" ? `参加中：「${esc(G.name)}」で開始を待っています` : `参加中：${G.day}日目の${WW_PHASE[G.phase] || ""}`)
-        : "部屋を作って、みんなを誘おう（ボットとも遊べます）";
+        : "部屋を作って、みんなを誘おう";
       return `
         <p class="px-3 pb-2 text-xs font-medium text-slate-400">みんなで遊ぶ${adminSettings.werewolfOn ? "" : `<span class="ml-1.5 px-1.5 py-px rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold">お休み中</span>`}</p>
         <button type="button" data-action="open-game" data-id="${WW_ID}" class="list-row group ${state.activeGameId === WW_ID ? "is-active" : ""}">
@@ -29248,7 +29262,8 @@ draw();
     // - 役職は secrets/{参加者}（本人だけが読める）。人狼の一覧はだれも読めない hidden/state にあり、
     //   占い・霊媒の結果、朝の犠牲者、勝敗は、ルールが正しい値の書き込みだけを通すことで決まる（役職を知らない人は候補を順に書いてみる）
     // - フェーズは締め切り（deadline）を過ぎたら、参加者のだれのブラウザからでも進める（ホストが抜けても止まらない）
-    // - ボットは、ボットを動かす人（botHost。最初はホスト）のブラウザが動かす。その人はボットの役職だけは分かってしまう
+    // - 各フェーズの時間（times）と役職の人数（roles）はホストが決める。1日目の昼は投票なし。投票は棄権もできる
+    // - 推理用の目印（「占い師?」など）は、このブラウザにだけ残す（ほかの人には見えない）
     // - 開いている部屋の ID はこのブラウザに残し、次に開いたときに続きから表示する
     // ============================================================
     const WW_ID = "werewolf";
@@ -29258,21 +29273,41 @@ draw();
       wolf: { name: "人狼", emoji: "🐺", team: "wolf", desc: "夜に1人を襲います。仲間の人狼がわかり、夜は人狼チャットで相談できます。" },
       seer: { name: "占い師", emoji: "🔮", team: "village", desc: "夜に1人を占い、人狼かどうかがわかります。" },
       medium: { name: "霊媒師", emoji: "👻", team: "village", desc: "その日に処刑された人が人狼だったかが、夜にわかります。" },
-      knight: { name: "騎士", emoji: "🛡️", team: "village", desc: "夜に1人を人狼から守ります。自分と、前の夜と同じ人は守れません。" },
+      knight: { name: "騎士", emoji: "🛡️", team: "village", desc: "夜に1人を人狼から守ります。自分も、前の夜と同じ人も守れます。" },
       madman: { name: "狂人", emoji: "🤪", team: "wolf", desc: "能力はありません。占い・霊媒では「人狼ではない」と出ます。人狼が勝てば勝ちです。" },
     };
     const WW_ROLE_KEYS = ["wolf", "seer", "medium", "knight", "madman"]; // villager は残り
+    const WW_ROLE_MAX = { wolf: 5, seer: 4, medium: 4, knight: 4, madman: 4 }; // 役職ごとの人数の上限（人狼は1人から。firestore.rules の wwRolesOk と合わせる）
     const WW_PRESETS = { 4: [1, 1, 0, 0, 0], 5: [1, 1, 0, 0, 0], 6: [1, 1, 0, 1, 0], 7: [2, 1, 0, 1, 0], 8: [2, 1, 1, 1, 0], 9: [2, 1, 1, 1, 1], 10: [2, 1, 1, 1, 1], 11: [3, 1, 1, 1, 1], 12: [3, 1, 1, 1, 1] };
     const wwPreset = (n) => Object.fromEntries(WW_ROLE_KEYS.map((k, i) => [k, WW_PRESETS[Math.min(12, Math.max(4, n))][i]]));
-    const wwRolesOk = (r, n) => !!r && r.wolf >= 1 && r.wolf * 2 < n && ["seer", "medium", "knight", "madman"].every((k) => r[k] === 0 || r[k] === 1)
-      && WW_ROLE_KEYS.reduce((s, k) => s + r[k], 0) <= n;
-    const WW_TALKS = [180, 240, 300, 420, 600];
-    const WW_SEC = { night: 60, morning: 10, vote: 60, runoff: 60, evening: 8 };
+    const wwRoleSum = (r) => WW_ROLE_KEYS.reduce((s, k) => s + r[k], 0);
+    const wwRolesOk = (r, n) => !!r && r.wolf >= 1 && r.wolf * 2 < n && WW_ROLE_KEYS.every((k) => Number.isInteger(r[k]) && r[k] >= (k === "wolf" ? 1 : 0) && r[k] <= WW_ROLE_MAX[k])
+      && wwRoleSum(r) <= n;
+    // 各フェーズの時間（秒）の選択肢と初期値（firestore.rules の wwTimesOk の範囲に収める）
+    const WW_TIME_OPTIONS = {
+      night: { label: "夜", opts: [20, 30, 45, 60, 90, 120, 180, 300], def: 60 },
+      morning: { label: "朝（犠牲者の発表）", opts: [5, 10, 15, 20, 30], def: 10 },
+      day: { label: "昼（議論）", opts: [30, 60, 90, 120, 180, 240, 300, 420, 600, 900], def: 240 },
+      vote: { label: "投票", opts: [15, 30, 45, 60, 90, 120, 180], def: 60 },
+      runoff: { label: "決選投票", opts: [15, 30, 45, 60, 90, 120, 180], def: 60 },
+      evening: { label: "処刑の発表", opts: [5, 8, 10, 15, 20, 30], def: 8 },
+    };
+    const WW_TIME_KEYS = Object.keys(WW_TIME_OPTIONS);
+    const wwTimesDefault = () => Object.fromEntries(WW_TIME_KEYS.map((k) => [k, WW_TIME_OPTIONS[k].def]));
+    const wwSecText = (s) => (s < 60 ? `${s}秒` : s % 60 ? `${Math.floor(s / 60)}分${s % 60}秒` : `${s / 60}分`);
     const WW_COIN_WIN = 1000, WW_COIN_LOSE = 200, WW_DAILY = 5, WW_MIN_MS = 5 * 60e3;
     const WW_MAX_SPECT = 5, WW_CHAT_MAX = 300, WW_CHAT_LIMIT = 100, WW_LIST_MS = 30 * 60e3;
-    const WW_BOT_NAMES = ["ロボ太", "ポン子", "メカ次郎", "ピコ", "ガジェ子", "ネジ丸", "ボルト", "ランプ", "チップ", "ギア美", "ドロイド", "カプセ"];
     const WW_PHASE = { night: "夜", morning: "朝", day: "昼（議論）", vote: "投票", runoff: "決選投票", evening: "処刑", end: "終了" };
     const WW_CHANNELS = { day: "村", wolf: "人狼", dead: "霊界" };
+    // 推理用の目印（1人に3つまで。このブラウザにだけ残す）
+    const WW_MARKS = [
+      { id: "co-seer", emoji: "🔮", label: "占い師？" }, { id: "co-medium", emoji: "👻", label: "霊媒師？" }, { id: "co-knight", emoji: "🛡️", label: "騎士？" },
+      { id: "wolf", emoji: "🐺", label: "人狼？" }, { id: "madman", emoji: "🤪", label: "狂人？" }, { id: "villager", emoji: "🧑‍🌾", label: "村人？" },
+      { id: "white", emoji: "⚪", label: "白（人狼ではない）" }, { id: "black", emoji: "⚫", label: "黒（人狼）" },
+      { id: "sus", emoji: "❓", label: "怪しい" }, { id: "trust", emoji: "👍", label: "信じる" },
+    ];
+    const WW_MARK_BY_ID = Object.fromEntries(WW_MARKS.map((m) => [m.id, m]));
+    const WW_MARK_MAX = 3;
     // 色の決まったパネル（ダークモードで Tailwind の色が置き換わらないよう、style で塗る）
     const WW_PANEL = {
       night: "background:linear-gradient(135deg,#1e1b4b,#0f172a);color:#e0e7ff",
@@ -29290,33 +29325,27 @@ draw();
       gid: null, game: null, gameLoaded: false, unsubs: [], cond: new Map(), timer: 0,
       secret: undefined,          // 自分の役職 { role, mates }（undefined：読み込み中 / null：なし）
       known: new Map(),           // 画面に出してよい役職：参加者 -> 役職（自分・仲間の人狼・死んだあと / 終わったあとは全員）
-      botRoles: new Map(),        // ボットを動かす人だけ：ボット -> { role, mates }（画面には出さない）
       chats: { day: [], wolf: [], dead: [] }, chatTab: "day", seen: { day: 0, wolf: 0, dead: 0 },
       days: new Map(),            // 日 -> { victim, votes, votes2, executed }
-      acts: new Map(),            // acts/{日}_{wolf|guard} -> { target, by }
-      results: new Map(),         // results/{日}_{seer|medium} -> { target, by, wolf }
+      acts: new Map(),            // acts/{日}_wolf -> { target, by } / acts/{日}_guard -> { targets: { 騎士: 相手 } }
+      results: new Map(),         // results/{日}_{seer|medium}_{本人} -> { target, by, wolf }
       offset: null, busy: false, retryAt: 0, early: null,
-      shell: "", claimedGid: null, botBusy: false, botPlan: new Map(), takeAt: 0,
+      shell: "", claimedGid: null,
     };
     const wwKey = () => `chatter:ww:${state.me?.id}`;
     const wwMe = () => state.me?.id;
     const wwNow = () => Date.now() + (ww.offset ?? 0);
     const wwRef = (gid = ww.gid) => doc(db, "werewolf", gid);
     const wwSub = (c, id, gid = ww.gid) => doc(db, "werewolf", gid, c, String(id));
-    const wwIsBot = (p) => /^Bot\d{1,2}$/.test(p || "");
     const wwDl = (sec) => new Date(wwNow() + sec * 1000);
     const wwRand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     const wwShuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = wwRand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     const wwPickFixed = (list, seed) => list[hash(seed) % list.length]; // 同票などで、どの端末でも同じ人を選ぶ
-    function wwName(p, G = ww.game) {
-      if (wwIsBot(p)) return G?.bots?.[p]?.n || "ボット";
-      return userName(p, G?.players?.[p]?.n);
-    }
-    function wwAvatar(p, size = "w-9 h-9 text-sm", G = ww.game) {
-      if (wwIsBot(p)) return `<div class="${size} shrink-0 rounded-full bg-gradient-to-br from-slate-400 to-slate-600 text-white grid place-items-center select-none shadow-sm" aria-hidden="true">🤖</div>`;
-      return avatar(p, wwName(p, G), size);
-    }
-    const wwAll = (G = ww.game) => [...Object.keys(G?.players || {}), ...Object.keys(G?.bots || {})];
+    // 各フェーズの時間（古い部屋で times が無いときは初期値）
+    const wwTime = (G, k) => (Number.isInteger(G?.times?.[k]) ? G.times[k] : WW_TIME_OPTIONS[k].def);
+    const wwName = (p, G = ww.game) => userName(p, G?.players?.[p]?.n);
+    const wwAvatar = (p, size = "w-9 h-9 text-sm", G = ww.game) => avatar(p, wwName(p, G), size);
+    const wwAll = (G = ww.game) => Object.keys(G?.players || {});
     const wwIn = (G = ww.game) => !!G?.players?.[wwMe()];
     const wwAlive = (p, G = ww.game) => (G?.alive || []).includes(p);
     const wwDead = (G = ww.game) => G?.status === "playing" && wwIn(G) && !wwAlive(wwMe(), G);
@@ -29324,8 +29353,15 @@ draw();
     const wwMyRole = () => ww.secret?.role || null;
     const wwSeeAll = (G = ww.game) => G?.status === "ended" || wwDead(G);
     const wwTeam = (role) => WW_ROLES[role]?.team;
-    // 人間の参加者を、フェーズを進める順に並べる（生きている人が先。同じならIDの順）
+    // 参加者を、フェーズを進める順に並べる（生きている人が先。同じならIDの順）
     const wwAdvanceOrder = (G) => Object.keys(G.players).sort((a, b) => (wwAlive(b, G) - wwAlive(a, G)) || a.localeCompare(b));
+    // 自分の占い・霊媒の結果の ID（results/{日}_{seer|medium}_{本人}）
+    const wwResultId = (d, kind, p = wwMe()) => `${d}_${kind}_${p}`;
+    // 推理用の目印（このブラウザにだけ残す）：{ 参加者: [目印ID] }
+    const wwMarksKey = (gid = ww.gid) => `chatter:wwmarks:${state.me?.id}:${gid}`;
+    const wwMarks = () => store.json(wwMarksKey(), {}) || {};
+    const wwMarksOf = (p) => (wwMarks()[p] || []).filter((id) => WW_MARK_BY_ID[id]);
+    const wwMarkChips = (p, cls = "text-[11px]") => wwMarksOf(p).map((id) => `<span class="${cls}" title="${esc(WW_MARK_BY_ID[id].label)}">${WW_MARK_BY_ID[id].emoji}</span>`).join("");
 
     // ---- 部屋の一覧（「人狼」を開いて、部屋に入っていない間だけ読む） ----
     function wwWatchList(on) {
@@ -29409,7 +29445,7 @@ draw();
       renderGameHeader();
       if (state.tab === "games") renderSidebar();
     }
-    // ログインしたとき：前に入っていた部屋があれば、続きを購読する（フェーズを進める・ボットを動かすため）
+    // ログインしたとき：前に入っていた部屋があれば、続きを購読する（フェーズを進めるため）
     function wwResume() {
       const gid = store.get(wwKey());
       if (gid && /^[A-Za-z0-9]{10,30}$/.test(gid)) wwEnter(gid);
@@ -29438,13 +29474,11 @@ draw();
         }, (e) => console.warn(e)));
       }
       wwSyncSubs(G);
-      if (G.status === "playing" && G.botHost === me && Object.keys(G.bots || {}).length) wwLoadBotRoles(G);
       if (G.status === "ended" && wwIn(G)) wwClaim(G);
       // ほかの画面を見ているときは、フェーズが変わったことを知らせる
       if (prev && prev.id === G.id && (prev.phase !== G.phase || prev.status !== G.status) && state.activeGameId !== WW_ID && (wwIn(G) || wwSpect(G))) {
         if (G.status === "ended") toast(`🐺 人狼：ゲームが終わりました（${G.winner === "wolf" ? "人狼" : "村人"}の勝ち）`);
         else if (G.status === "playing") toast(`🐺 人狼：${G.day}日目の${WW_PHASE[G.phase] || ""}になりました`);
-        else if (G.status === "lobby" && prev.status === "lobby") {} // ロビーの変化は知らせない
       }
       if (prev?.phase !== G.phase || prev?.day !== G.day) { ww.early = null; ww.retryAt = 0; }
       wwRender();
@@ -29494,29 +29528,16 @@ draw();
       const G = ww.game, role = wwMyRole();
       if (!G || (role !== "seer" && role !== "medium") || wwResultsLoaded === G.id) return;
       wwResultsLoaded = G.id;
-      const kind = role === "seer" ? "seer" : "medium";
       for (let d = 0; d <= G.day; d++) {
         try {
-          const s = await getDoc(wwSub("results", `${d}_${kind}`, G.id));
+          const s = await getDoc(wwSub("results", wwResultId(d, role), G.id));
           if (s.exists()) ww.results.set(s.id, s.data());
         } catch (e) { console.warn(e); }
       }
       wwRender();
     }
-    // ボットを動かす人：ボットの役職を読む（画面には出さない）
-    let wwBotRolesFor = null;
-    async function wwLoadBotRoles(G) {
-      if (wwBotRolesFor === G.id) return;
-      wwBotRolesFor = G.id;
-      try {
-        for (const b of Object.keys(G.bots)) {
-          const s = await getDoc(wwSub("secrets", b, G.id));
-          if (s.exists()) ww.botRoles.set(b, s.data());
-        }
-      } catch (e) { console.warn(e); wwBotRolesFor = null; }
-    }
 
-    // ---- 1秒ごと：残り時間の表示、フェーズを進める、ボットを動かす ----
+    // ---- 1秒ごと：残り時間の表示、フェーズを進める ----
     function wwTick() {
       const G = ww.game;
       if (!G || !state.me) return;
@@ -29524,23 +29545,18 @@ draw();
       if (t) t.textContent = wwTimerText(G);
       if (G.status !== "playing" || !wwIn(G)) return;
       wwMaybeAdvance(G);
-      if (G.botHost === wwMe()) wwBotTick(G);
-      else wwMaybeTakeBots(G);
     }
     function wwTimerText(G) {
       if (G.status !== "playing") return "";
       const left = Math.max(0, Math.ceil((ms(G.deadline) - wwNow()) / 1000));
       return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     }
-    // 締め切り前でも進めてよい：昼は生きている人間が全員「時短」、投票は生存者が全員投票済み
+    // 締め切り前でも進めてよい：昼は生きている人が全員「時短」、投票は生存者が全員投票（棄権を含む）済み
     function wwEarlyOk(G) {
-      if (G.phase === "day") {
-        const hs = G.alive.filter((p) => G.players[p]);
-        return hs.length > 0 && hs.every((p) => (G.skip || []).includes(p));
-      }
+      if (G.phase === "day") return G.alive.length > 0 && G.alive.every((p) => (G.skip || []).includes(p));
       if (G.phase === "vote" || G.phase === "runoff") {
         const v = ww.days.get(G.day)?.[G.phase === "vote" ? "votes" : "votes2"] || {};
-        return G.alive.every((p) => v[p]);
+        return G.alive.every((p) => typeof v[p] === "string");
       }
       return false;
     }
@@ -29581,23 +29597,25 @@ draw();
         return false;
       };
       if (G.phase === "night") {
-        // 朝の犠牲者：分かっていれば（自分が人狼・ボットの人狼が選んだ）その人から、分からなければ「なし」から順に書いてみる
+        // 朝の犠牲者：分かっていれば（自分が人狼で、狙いを知っている）その人から、分からなければ「なし」から順に書いてみる
         const hint = wwVictimHint(G);
         let cands = d === 0 ? [""] : ["", ...G.alive];
         if (hint) cands = [hint, "", ...G.alive.filter((p) => p !== hint)];
         for (const v of cands) {
           if (!wwSamePhase(G)) return true;
           const ok = await wwTry(() => runTransaction(db, async (tx) => {
-            tx.update(wwRef(gid), { phase: "morning", day: d + 1, deadline: wwDl(WW_SEC.morning), victim: v, alive: G.alive.filter((p) => p !== v), executed: "", runoff: [], skip: [], updatedAt: serverTimestamp() });
+            tx.update(wwRef(gid), { phase: "morning", day: d + 1, deadline: wwDl(wwTime(G, "morning")), victim: v, alive: G.alive.filter((p) => p !== v), executed: "", runoff: [], skip: [], updatedAt: serverTimestamp() });
             tx.set(wwSub("days", d + 1, gid), { victim: v, votes: {}, votes2: {}, executed: "" });
           }));
           if (ok) return true;
         }
         return false;
       }
-      if (G.phase === "morning") return withWinCheck({ phase: "day", deadline: wwDl(G.talk), skip: [], runoff: [] });
-      if (G.phase === "evening") return withWinCheck({ phase: "night", deadline: wwDl(WW_SEC.night), skip: [], runoff: [] });
-      if (G.phase === "day") return wwTry(() => up({ phase: "vote", deadline: wwDl(WW_SEC.vote), skip: [] }));
+      if (G.phase === "morning") return withWinCheck({ phase: "day", deadline: wwDl(wwTime(G, "day")), skip: [], runoff: [] });
+      if (G.phase === "evening") return withWinCheck({ phase: "night", deadline: wwDl(wwTime(G, "night")), skip: [], runoff: [] });
+      // 1日目の昼は投票なしで夜へ
+      if (G.phase === "day" && d === 1) return wwTry(() => up({ phase: "night", deadline: wwDl(wwTime(G, "night")), skip: [], runoff: [] }));
+      if (G.phase === "day") return wwTry(() => up({ phase: "vote", deadline: wwDl(wwTime(G, "vote")), skip: [], runoff: [] }));
       if (G.phase === "vote" || G.phase === "runoff") {
         const snap = await getDoc(wwSub("days", d, gid));
         const day = snap.exists() ? snap.data() : {};
@@ -29605,189 +29623,25 @@ draw();
         const { top } = wwTally(day[G.phase === "vote" ? "votes" : "votes2"] || {}, G.alive, cands);
         let x = "";
         if (G.phase === "vote" && top.length >= 2) {
-          return wwTry(() => up({ phase: "runoff", deadline: wwDl(WW_SEC.runoff), runoff: top, skip: [] }));
+          return wwTry(() => up({ phase: "runoff", deadline: wwDl(wwTime(G, "runoff")), runoff: top, skip: [] }));
         }
         if (top.length === 1) x = top[0];
-        else if (G.phase === "runoff") x = wwPickFixed(top.length ? top : G.runoff, `${gid}:${d}`); // 決選投票でも同票・無投票なら、どの端末でも同じ人
+        else if (G.phase === "runoff" && top.length >= 2) x = wwPickFixed(top, `${gid}:${d}`); // 決選投票でも同票なら、どの端末でも同じ人（全員が棄権なら処刑なし）
         return wwTry(() => runTransaction(db, async (tx) => {
-          tx.update(wwRef(gid), { phase: "evening", deadline: wwDl(WW_SEC.evening), executed: x, alive: G.alive.filter((p) => p !== x), skip: [], updatedAt: serverTimestamp() });
+          tx.update(wwRef(gid), { phase: "evening", deadline: wwDl(wwTime(G, "evening")), executed: x, alive: G.alive.filter((p) => p !== x), skip: [], updatedAt: serverTimestamp() });
           if (x) tx.update(wwSub("days", d, gid), { executed: x });
         }));
       }
       return false;
     }
-    // 票を数える：生きている人の、候補への票だけ。top：一番多い人たち（票が無ければ空）
+    // 票を数える：生きている人の、候補への票だけ（棄権は数えない）。top：一番多い人たち（票が無ければ空）
     function wwTally(votes, alive, cands) {
       const counts = {};
-      for (const [v, t] of Object.entries(votes || {})) if (alive.includes(v) && cands.includes(t)) counts[t] = (counts[t] || 0) + 1;
+      for (const [v, t] of Object.entries(votes || {})) if (t && alive.includes(v) && cands.includes(t)) counts[t] = (counts[t] || 0) + 1;
       const max = Math.max(0, ...Object.values(counts));
       return { counts, top: max ? Object.keys(counts).filter((p) => counts[p] === max).sort() : [] };
     }
-    function wwVictimHint(G) {
-      const a = ww.acts.get(`${G.day}_wolf`);
-      if (a?.target) return a.target;
-      return ww.botWolfTarget?.[`${G.id}:${G.day}`] || "";
-    }
-
-    // ---- ボットを動かす人がいなくなったら引き継ぐ（生きている人間のうち、オンラインでIDが一番小さい人） ----
-    function wwMaybeTakeBots(G) {
-      if (!Object.keys(G.bots || {}).length || Date.now() < ww.takeAt) return;
-      const host = state.users.get(G.botHost);
-      if (!host || isOnline(host)) return;
-      const cands = Object.keys(G.players).filter((p) => p !== G.botHost && (p === wwMe() || isOnline(state.users.get(p)))).sort();
-      if (cands[0] !== wwMe()) return;
-      ww.takeAt = Date.now() + 30e3;
-      updateDoc(wwRef(G.id), { botHost: wwMe(), updatedAt: serverTimestamp() })
-        .then(() => toast("🤖 ボットを動かす役を引き継ぎました（このタブを開いておいてください）"))
-        .catch(() => {});
-    }
-
-    // ---- ボット ----
-    // 覚えておくこと（このブラウザに部屋ごとに残す）：占った結果・霊媒の結果・前に守った人・言ったこと
-    function wwBotMem(gid) {
-      const k = `chatter:wwbot:${gid}`;
-      const m = store.json(k, null) || { seer: {}, medium: {}, guard: {}, said: {}, fake: {} };
-      return { m, save: () => store.set(k, JSON.stringify(m)) };
-    }
-    // チャットから、占い・霊媒の名乗りと結果を拾う（ボットの投票に使う）
-    function wwClaims(G) {
-      const res = { black: {}, white: {}, seers: new Set(), mediums: new Set() };
-      const start = ms(G.startedAt);
-      const all = wwAll(G);
-      for (const m of ww.chats.day) {
-        if (ms(m.at) < start) continue;
-        const t = String(m.t || "");
-        if (/占い師です|占いCO|占いco|占い師CO/.test(t)) res.seers.add(m.p);
-        if (/霊媒師です|霊媒CO|霊媒co/.test(t)) res.mediums.add(m.p);
-        if (!/占|霊媒|結果|白|黒/.test(t)) continue;
-        for (const p of all) {
-          const n = wwName(p, G);
-          if (!n || p === m.p || !t.includes(n)) continue;
-          if (/人狼ではな|白/.test(t)) res.white[p] = (res.white[p] || 0) + 1;
-          else if (/人狼でした|人狼です|黒/.test(t)) res.black[p] = (res.black[p] || 0) + 1;
-        }
-      }
-      return res;
-    }
-    const WW_BOT_TALK = [
-      "うーん、まだよくわからないですね…", "占い師の人、結果を教えてください！", "わたしは村人です。信じてください 🙏",
-      "{n}さんはどう思いますか？", "{n}さんが少し気になります", "静かな人がちょっと怪しい気がします",
-      "今日はだれに投票しようかな", "人狼さん、正直に名乗り出てもいいんですよ？", "{n}さんは村人っぽい気がします",
-    ];
-    function wwBotTick(G) {
-      if (ww.botBusy || !ww.botRoles.size) return;
-      const bots = G.alive.filter((p) => wwIsBot(p) && ww.botRoles.has(p));
-      if (!bots.length) return;
-      const key = `${G.id}:${G.phase}:${G.day}`;
-      const now = Date.now();
-      for (const b of bots) {
-        const pk = `${key}:${b}`;
-        let plan = ww.botPlan.get(pk);
-        if (!plan) {
-          const [lo, hi] = G.phase === "day" ? [5, Math.min(60, G.talk - 20)] : G.phase === "night" ? [3, 25] : G.phase === "vote" || G.phase === "runoff" ? [4, 20] : [0, 0];
-          plan = { at: now + (lo + wwRand(Math.max(1, hi - lo))) * 1000, done: !["day", "night", "vote", "runoff"].includes(G.phase) };
-          ww.botPlan.set(pk, plan);
-        }
-        if (plan.done || now < plan.at) continue;
-        plan.done = true;
-        ww.botBusy = true;
-        wwBotAct(G, b).catch((e) => console.warn(e)).finally(() => { ww.botBusy = false; });
-        return; // 1秒に1人ずつ
-      }
-    }
-    async function wwBotSay(G, b, ch, text) {
-      await setDoc(doc(collection(db, "werewolf", G.id, `chat_${ch}`)), { p: b, u: wwMe(), t: text.slice(0, WW_CHAT_MAX), at: serverTimestamp() });
-    }
-    async function wwBotAct(G, b) {
-      if (!wwSamePhase(G)) return;
-      const me = ww.botRoles.get(b);
-      const role = me.role;
-      const { m, save } = wwBotMem(G.id);
-      const others = G.alive.filter((p) => p !== b);
-      const claims = wwClaims(G);
-      const pick = (list) => list[wwRand(list.length)];
-      const name = (p) => wwName(p, G);
-      if (G.phase === "night") {
-        if (role === "wolf" && G.day >= 1) {
-          const mates = new Set([b, ...(me.mates || [])]);
-          const targets = others.filter((p) => !mates.has(p));
-          const pref = targets.filter((p) => claims.seers.has(p) || claims.mediums.has(p));
-          const t = pick(pref.length && wwRand(10) < 6 ? pref : targets);
-          if (!t) return;
-          const ok = await wwTry(() => setDoc(wwSub("acts", `${G.day}_wolf`, G.id), { target: t, by: b, at: serverTimestamp() }));
-          if (ok) {
-            ww.botWolfTarget = { ...(ww.botWolfTarget || {}), [`${G.id}:${G.day}`]: t };
-            if ((me.mates || []).some((p) => !wwIsBot(p))) await wwBotSay(G, b, "wolf", `今夜は${name(t)}さんを襲おうと思います`).catch(() => {});
-          }
-        } else if (role === "seer") {
-          const done = m.seer[b] || {};
-          const cands = others.filter((p) => !(p in done));
-          const t = pick(cands.length ? cands : others);
-          if (!t) return;
-          for (const wolf of [true, false]) {
-            if (await wwTry(() => runTransaction(db, async (tx) => { tx.set(wwSub("results", `${G.day}_seer`, G.id), { target: t, by: b, wolf, at: serverTimestamp() }); }))) {
-              m.seer[b] = { ...done, [t]: wolf }; save(); break;
-            }
-          }
-        } else if (role === "knight" && G.day >= 1) {
-          const last = m.guard[b];
-          const cands = others.filter((p) => p !== last);
-          const seers = cands.filter((p) => claims.seers.has(p) && !claims.black[p]);
-          for (const t of [pick(seers.length ? seers : cands), pick(cands)]) {
-            if (t && await wwTry(() => setDoc(wwSub("acts", `${G.day}_guard`, G.id), { target: t, by: b, at: serverTimestamp() }))) { m.guard[b] = t; save(); break; }
-          }
-        } else if (role === "medium" && G.day >= 1 && G.executed) {
-          for (const wolf of [true, false]) {
-            if (await wwTry(() => runTransaction(db, async (tx) => { tx.set(wwSub("results", `${G.day}_medium`, G.id), { target: G.executed, by: b, wolf, at: serverTimestamp() }); }))) {
-              m.medium[b] = { ...(m.medium[b] || {}), [G.day]: [G.executed, wolf] }; save(); break;
-            }
-          }
-        }
-        return;
-      }
-      if (G.phase === "day") {
-        const sk = `${G.day}:${b}`;
-        if (m.said[sk]) return;
-        let text = "";
-        if (role === "seer") {
-          const res = Object.entries(m.seer[b] || {});
-          const last = res[res.length - 1];
-          if (last) text = `占い師です。${name(last[0])}さんを占った結果、人狼${last[1] ? "でした！" : "ではありませんでした。"}`;
-        } else if (role === "medium" && m.medium[b]?.[G.day - 1]) {
-          const [p, wolf] = m.medium[b][G.day - 1];
-          text = `霊媒師です。昨日処刑された${name(p)}さんは、人狼${wolf ? "でした！" : "ではありませんでした。"}`;
-        } else if (role === "madman" && (m.fake[b] || (G.day === 1 && wwRand(2) === 0))) {
-          m.fake[b] = true;
-          const t = pick(others);
-          if (t) text = `占い師です。${name(t)}さんを占った結果、人狼${G.day >= 2 && wwRand(3) === 0 ? "でした！" : "ではありませんでした。"}`;
-        }
-        if (!text) {
-          const line = pick(WW_BOT_TALK);
-          const t = pick(others);
-          text = line.replace("{n}", t ? name(t) : "みなさん");
-        }
-        m.said[sk] = true; save();
-        await wwBotSay(G, b, "day", text);
-        return;
-      }
-      if (G.phase === "vote" || G.phase === "runoff") {
-        const cands = (G.phase === "vote" ? others : G.runoff.filter((p) => p !== b));
-        if (!cands.length) return;
-        const mates = new Set(role === "wolf" ? me.mates || [] : []);
-        const mine = m.seer[b] || {};
-        const score = (p) => {
-          let s = Math.random();
-          s += 2 * (claims.black[p] || 0) - (claims.white[p] || 0);
-          if (role === "seer" && p in mine) s += mine[p] ? 8 : -8;
-          if (role === "wolf") { if (mates.has(p)) s -= 100; if (claims.seers.has(p)) s += 1.5; s -= 2 * (claims.black[p] || 0); }
-          if (role === "madman" && claims.seers.has(p)) s += 1;
-          return s;
-        };
-        const t = cands.map((p) => [p, score(p)]).sort((x, y) => y[1] - x[1])[0][0];
-        const f = G.phase === "vote" ? "votes" : "votes2";
-        await wwTry(() => updateDoc(wwSub("days", G.day, G.id), { [`${f}.${b}`]: t, last: b }));
-      }
-    }
+    const wwVictimHint = (G) => ww.acts.get(`${G.day}_wolf`)?.target || "";
 
     // ============================================================
     // 操作
@@ -29798,46 +29652,69 @@ draw();
         try { await fn(...a); } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "できませんでした（状態が変わった可能性があります）" : errMsg(e), "error"); }
       };
     }
+    // 部屋の設定の入力欄（作るときと、ホストが変えるときで共通）。c：今の設定
+    function wwConfigFields(c, prefix) {
+      const opt = (v, cur, label) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${label}</option>`;
+      const r = c.roles;
+      const roleSel = (k) => `
+        <label class="flex items-center gap-2 p-2 rounded-xl bg-slate-50 text-sm">${WW_ROLES[k].emoji} ${WW_ROLES[k].name}
+          <select name="r-${k}" class="ml-auto input py-1 w-20" data-ww-role>${Array.from({ length: WW_ROLE_MAX[k] + (k === "wolf" ? 0 : 1) }, (_, i) => (k === "wolf" ? i + 1 : i)).map((n) => opt(n, r[k], `${n}人`)).join("")}</select></label>`;
+      const timeSel = (k) => `
+        <label class="flex items-center gap-2 p-2 rounded-xl bg-slate-50 text-sm">${WW_TIME_OPTIONS[k].label}
+          <select name="t-${k}" class="ml-auto input py-1 w-24">${WW_TIME_OPTIONS[k].opts.map((s) => opt(s, wwTime(c, k), wwSecText(s))).join("")}</select></label>`;
+      return `
+        <div><label class="label" for="${prefix}-name">部屋の名前</label>
+          <input id="${prefix}-name" name="name" class="input" maxlength="30" required value="${esc(c.name)}" /></div>
+        <div><label class="label" for="${prefix}-cap">定員</label>
+          <select id="${prefix}-cap" name="cap" class="input">${Array.from({ length: 9 }, (_, i) => opt(i + 4, c.cap, `${i + 4}人`)).join("")}</select></div>
+        <div>
+          <div class="label">役職の人数</div>
+          <label class="flex items-center gap-2 text-sm text-slate-700 mb-2"><input type="checkbox" name="auto" ${c.auto ? "checked" : ""} class="w-4 h-4 accent-indigo-600" />おすすめの構成にする（始めるときの人数に合わせる）</label>
+          <div class="grid grid-cols-2 gap-2">${WW_ROLE_KEYS.map(roleSel).join("")}</div>
+          <p class="text-xs text-slate-400 mt-1">残りは村人です。人狼は全体の半分より少なくしてください。おすすめにチェックがあるときは、上の人数は使いません</p>
+        </div>
+        <div>
+          <div class="label">各フェーズの時間</div>
+          <div class="grid grid-cols-2 gap-2">${WW_TIME_KEYS.map(timeSel).join("")}</div>
+          <p class="text-xs text-slate-400 mt-1">1日目の昼は投票がなく、議論のあと夜になります。昼は全員が「時短」を押すと早く終わります</p>
+        </div>`;
+    }
+    // 入力欄から設定を読む
+    function wwReadConfig(fd, fallback) {
+      const cap = Math.min(12, Math.max(4, Number(fd.get("cap")) || fallback.cap));
+      const auto = !!fd.get("auto");
+      const roles = auto ? wwPreset(cap) : Object.fromEntries(WW_ROLE_KEYS.map((k) => [k, Math.min(WW_ROLE_MAX[k], Math.max(k === "wolf" ? 1 : 0, Number(fd.get(`r-${k}`)) || 0))]));
+      const times = Object.fromEntries(WW_TIME_KEYS.map((k) => {
+        const v = Number(fd.get(`t-${k}`));
+        return [k, WW_TIME_OPTIONS[k].opts.includes(v) ? v : wwTime(fallback, k)];
+      }));
+      if (!wwRolesOk(roles, cap)) throw new Error(`定員 ${cap}人では、人狼が多すぎるか（全体の半分より少なく）、役職の合計が多すぎます`);
+      return { name: String(fd.get("name") || "").trim().slice(0, 30), cap, auto, roles, times };
+    }
     function openWwCreate() {
       if (!adminSettings.werewolfOn) { toast("人狼は今お休み中です", "error"); return; }
       if (ww.gid && ww.game && ["lobby", "playing"].includes(ww.game.status)) { toast("参加中の部屋があります。先に退出してください", "error"); return; }
-      const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label}</option>`;
+      const c = { name: `${state.me.name}の村`.slice(0, 30), cap: 8, auto: true, roles: wwPreset(8), times: wwTimesDefault() };
       openModal(`
-        ${modalHead("🐺 人狼の部屋を作る", "4〜12人で遊べます。人数が足りないときはボットを入れられます")}
+        ${modalHead("🐺 人狼の部屋を作る", "4〜12人で遊べます。役職の人数と各フェーズの時間を決められます（あとで部屋の設定から変えられます）")}
         <form id="form-ww-create" class="px-6 pb-6 space-y-4">
-          <div><label class="label" for="wwc-name">部屋の名前</label>
-            <input id="wwc-name" name="name" class="input" maxlength="30" required value="${esc(`${state.me.name}の村`.slice(0, 30))}" /></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="label" for="wwc-cap">定員</label>
-              <select id="wwc-cap" name="cap" class="input">${Array.from({ length: 9 }, (_, i) => opt(String(i + 4), "8", `${i + 4}人`)).join("")}</select></div>
-            <div><label class="label" for="wwc-talk">議論の時間</label>
-              <select id="wwc-talk" name="talk" class="input">${WW_TALKS.map((t) => opt(String(t), "240", `${t / 60}分`)).join("")}</select></div>
-          </div>
-          <div><label class="label" for="wwc-bots">ボット</label>
-            <select id="wwc-bots" name="bots" class="input">${Array.from({ length: 12 }, (_, i) => opt(String(i), "0", i ? `${i}人 入れる` : "入れない")).join("")}</select>
-            <p class="text-xs text-slate-400 mt-1">あとから部屋の中で増やしたり減らしたりできます。ボットは、あなたのブラウザが動かします</p></div>
+          ${wwConfigFields(c, "wwc")}
           <div><label class="label" for="wwc-pass">合言葉（なくてもよい）</label>
             <input id="wwc-pass" name="pass" class="input" maxlength="20" autocomplete="off" placeholder="入れると、知っている人だけが参加できます" /></div>
-          <p class="text-xs text-slate-500">役職は人数に合わせて<b>おすすめの構成</b>になります（部屋の設定で変えられます）</p>
           <p class="form-error" hidden></p>
           <button type="submit" class="btn-primary w-full">部屋を作る</button>
         </form>`);
     }
     async function wwCreate(fd, from = null) {
-      const name = String(fd.get("name") || "").trim().slice(0, 30);
-      const cap = Math.min(12, Math.max(4, Number(fd.get("cap")) || 8));
-      const talk = WW_TALKS.includes(Number(fd.get("talk"))) ? Number(fd.get("talk")) : 240;
-      const nb = Math.min(cap - 1, Math.max(0, Number(fd.get("bots")) || 0));
+      const c = wwReadConfig(fd, { cap: 8, times: wwTimesDefault() });
       const pass = String(fd.get("pass") || "").trim().slice(0, 20);
-      if (!name) throw new Error("部屋の名前を入力してください");
-      const bots = {};
-      for (let i = 1; i <= nb; i++) bots[`Bot${i}`] = { n: WW_BOT_NAMES[i - 1] };
+      if (!c.name) throw new Error("部屋の名前を入力してください");
       const ref = doc(collection(db, "werewolf"));
       const b = writeBatch(db);
       b.set(ref, {
-        name, host: wwMe(), status: "lobby", cap, talk, roles: wwPreset(cap), auto: true, lock: !!pass,
-        players: { [wwMe()]: { n: state.me.name.slice(0, 30), ready: true, j: Date.now() } }, bots, spect: [],
-        botHost: wwMe(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        name: c.name, host: wwMe(), status: "lobby", cap: c.cap, times: c.times, roles: c.roles, auto: c.auto, lock: !!pass,
+        players: { [wwMe()]: { n: state.me.name.slice(0, 30), ready: true, j: Date.now() } }, spect: [],
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       if (pass) b.set(doc(db, "werewolf", ref.id, "private", "pass"), { pass });
       await b.commit();
@@ -29851,7 +29728,7 @@ draw();
       if (!g) return;
       if (ww.gid && ww.gid !== gid && ww.game && ["lobby", "playing"].includes(ww.game.status) && (wwIn() || wwSpect())) { toast("参加中の部屋があります。先に退出してください", "error"); return; }
       if (g.status !== "lobby") { toast("この部屋はもう始まっています", "error"); return; }
-      if (Object.keys(g.players).length + Object.keys(g.bots || {}).length >= g.cap) { toast("この部屋は満員です", "error"); return; }
+      if (Object.keys(g.players).length >= g.cap) { toast("この部屋は満員です", "error"); return; }
       if (g.lock) {
         openModal(`
           ${modalHead("合言葉を入力", `「${esc(g.name)}」に参加するには合言葉が必要です`)}
@@ -29906,56 +29783,20 @@ draw();
       if (!G || G.status !== "lobby" || !wwIn(G)) return;
       await updateDoc(wwRef(G.id), { [`players.${wwMe()}.ready`]: !G.players[wwMe()].ready, updatedAt: serverTimestamp() });
     }
-    async function wwAddBot() {
-      const G = ww.game;
-      if (!G || G.status !== "lobby" || G.host !== wwMe()) return;
-      if (wwAll(G).length >= G.cap) { toast("定員に達しています。定員を増やすと、ボットを足せます", "error"); return; }
-      let i = 1;
-      while (G.bots?.[`Bot${i}`]) i++;
-      const used = new Set(Object.values(G.bots || {}).map((x) => x.n));
-      const n = WW_BOT_NAMES.find((x) => !used.has(x)) || `ボット${i}`;
-      await updateDoc(wwRef(G.id), { [`bots.Bot${i}`]: { n }, ...wwAutoRoles(G, 1), updatedAt: serverTimestamp() });
-    }
     async function wwRemove(p) {
       const G = ww.game;
       if (!G || G.status !== "lobby" || G.host !== wwMe() || p === wwMe()) return;
-      if (!wwIsBot(p)) {
-        const ok = await confirmDialog({ title: `${esc(wwName(p))}さんを部屋から外しますか？`, message: "外した人は、もう一度参加できます。", ok: "外す", danger: true });
-        if (!ok) return;
-      }
-      await updateDoc(wwRef(G.id), { [`${wwIsBot(p) ? "bots" : "players"}.${p}`]: deleteField(), updatedAt: serverTimestamp() });
+      const ok = await confirmDialog({ title: `${esc(wwName(p))}さんを部屋から外しますか？`, message: "外した人は、もう一度参加できます。", ok: "外す", danger: true });
+      if (!ok) return;
+      await updateDoc(wwRef(G.id), { [`players.${p}`]: deleteField(), updatedAt: serverTimestamp() });
     }
-    // おすすめの構成のときは、定員に合わせて役職を変える（人数の変化は開始のときに合わせる）
-    const wwAutoRoles = (G) => (G.auto ? { roles: wwPreset(G.cap) } : {});
     function openWwSettings() {
       const G = ww.game;
       if (!G || G.status !== "lobby" || G.host !== wwMe()) return;
-      const opt = (v, cur, label) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${label}</option>`;
-      const r = G.roles;
-      const chk = (k) => `
-        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-sm cursor-pointer">
-          <input type="checkbox" name="r-${k}" ${r[k] ? "checked" : ""} class="w-4 h-4 accent-indigo-600" />${WW_ROLES[k].emoji} ${WW_ROLES[k].name}
-        </label>`;
       openModal(`
-        ${modalHead("部屋の設定", "役職を自分で決めると、開始するときの人数で人狼が多すぎないかを確かめます")}
+        ${modalHead("部屋の設定", "役職の人数は、始めるときの人数でも確かめます")}
         <form id="form-ww-settings" class="px-6 pb-6 space-y-4">
-          <div><label class="label" for="wws-name">部屋の名前</label>
-            <input id="wws-name" name="name" class="input" maxlength="30" required value="${esc(G.name)}" /></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="label" for="wws-cap">定員</label>
-              <select id="wws-cap" name="cap" class="input">${Array.from({ length: 9 }, (_, i) => opt(i + 4, G.cap, `${i + 4}人`)).join("")}</select></div>
-            <div><label class="label" for="wws-talk">議論の時間</label>
-              <select id="wws-talk" name="talk" class="input">${WW_TALKS.map((t) => opt(t, G.talk, `${t / 60}分`)).join("")}</select></div>
-          </div>
-          <div>
-            <label class="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" name="auto" ${G.auto ? "checked" : ""} class="w-4 h-4 accent-indigo-600" />役職はおすすめの構成にする（人数に合わせる）</label>
-            <div class="mt-2 grid grid-cols-2 gap-2">
-              <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 text-sm">🐺 人狼
-                <select name="r-wolf" class="ml-auto input py-1 w-20">${[1, 2, 3].map((n) => opt(n, r.wolf, `${n}人`)).join("")}</select></label>
-              ${["seer", "medium", "knight", "madman"].map(chk).join("")}
-            </div>
-            <p class="text-xs text-slate-400 mt-1">残りは村人です。おすすめにチェックがあるときは、下の選択は使いません</p>
-          </div>
+          ${wwConfigFields(G, "wws")}
           <div><label class="label" for="wws-pass">合言葉（空にすると、だれでも参加できます）</label>
             <input id="wws-pass" name="pass" class="input" maxlength="20" autocomplete="off" placeholder="${G.lock ? "設定済み（変えるときだけ入力）" : "なし"}" />
             ${G.lock ? `<label class="flex items-center gap-2 text-xs text-slate-500 mt-1"><input type="checkbox" name="unlock" class="w-4 h-4 accent-indigo-600" />合言葉をなくす</label>` : ""}</div>
@@ -29966,30 +29807,28 @@ draw();
     async function wwSaveSettings(fd) {
       const G = ww.game;
       if (!G || G.status !== "lobby" || G.host !== wwMe()) return;
-      const cap = Math.min(12, Math.max(4, Number(fd.get("cap")) || G.cap));
-      if (cap < wwAll(G).length) throw new Error(`今 ${wwAll(G).length}人 いるので、定員はそれより少なくできません`);
-      const auto = !!fd.get("auto");
-      const roles = auto ? wwPreset(cap) : { wolf: Number(fd.get("r-wolf")) || 1, seer: fd.get("r-seer") ? 1 : 0, medium: fd.get("r-medium") ? 1 : 0, knight: fd.get("r-knight") ? 1 : 0, madman: fd.get("r-madman") ? 1 : 0 };
-      if (!wwRolesOk(roles, cap)) throw new Error("この定員では人狼が多すぎるか、役職が多すぎます");
+      const c = wwReadConfig(fd, G);
+      if (c.cap < wwAll(G).length) throw new Error(`今 ${wwAll(G).length}人 いるので、定員はそれより少なくできません`);
       const pass = String(fd.get("pass") || "").trim().slice(0, 20);
       const lock = fd.get("unlock") ? false : pass ? true : !!G.lock;
       const b = writeBatch(db);
       if (pass && !fd.get("unlock")) b.set(doc(db, "werewolf", G.id, "private", "pass"), { pass });
-      b.update(wwRef(G.id), { name: String(fd.get("name") || "").trim().slice(0, 30) || G.name, cap, talk: Number(fd.get("talk")) || G.talk, roles, auto, lock, updatedAt: serverTimestamp() });
+      b.update(wwRef(G.id), { name: c.name || G.name, cap: c.cap, times: c.times, roles: c.roles, auto: c.auto, lock, updatedAt: serverTimestamp() });
       await b.commit();
       closeModal();
       toast("部屋の設定を保存しました");
     }
-    // 開始（ホスト）：役職を配って、同じ書き込みで始める。配った内容はこのブラウザにも残さない（ボットの分だけは、ボットを動かすために読む）
+    // 開始（ホスト）：役職を配って、同じ書き込みで始める。配った内容はこのブラウザにも残さない
     async function wwStart() {
       const G = ww.game;
       if (!G || G.status !== "lobby" || G.host !== wwMe()) return;
-      const humans = Object.keys(G.players), all = wwAll(G);
-      if (all.length < 4) { toast("4人以上（ボットを含む）で始められます", "error"); return; }
-      const notReady = humans.filter((p) => p !== G.host && !G.players[p].ready);
+      const all = wwAll(G);
+      if (all.length < 4) { toast("4人以上で始められます", "error"); return; }
+      const notReady = all.filter((p) => p !== G.host && !G.players[p].ready);
       if (notReady.length) { toast(`準備OKになっていない人がいます（${notReady.map((p) => wwName(p)).join("、")}）`, "error"); return; }
       const roles = G.auto ? wwPreset(all.length) : G.roles;
-      if (!wwRolesOk(roles, all.length)) { toast(`${all.length}人では、人狼が多すぎるか役職が多すぎます。部屋の設定を見直してください`, "error"); return; }
+      if (!wwRolesOk(roles, all.length)) { toast(`${all.length}人では、人狼が多すぎるか（全体の半分より少なく）、役職の合計が多すぎます。部屋の設定を見直してください`, "error"); return; }
+      if (!G.times) await updateDoc(wwRef(G.id), { times: wwTimesDefault(), updatedAt: serverTimestamp() }); // 古い部屋
       if (G.auto && WW_ROLE_KEYS.some((k) => roles[k] !== G.roles[k])) {
         await updateDoc(wwRef(G.id), { roles, updatedAt: serverTimestamp() });
       }
@@ -30003,7 +29842,7 @@ draw();
       for (const p of all) b.set(wwSub("secrets", p, G.id), { role: assign[p], mates: assign[p] === "wolf" ? wolves.filter((x) => x !== p) : [] });
       b.set(wwSub("hidden", "state", G.id), { wolves });
       b.update(wwRef(G.id), {
-        status: "playing", phase: "night", day: 0, deadline: wwDl(WW_SEC.night), alive: all, humans,
+        status: "playing", phase: "night", day: 0, deadline: wwDl(wwTime(G, "night")), alive: all,
         victim: "", executed: "", runoff: [], skip: [], winner: "", startedAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       await b.commit();
@@ -30014,8 +29853,7 @@ draw();
       if (!G || G.status !== "playing" || !wwAlive(me, G) || !wwAlive(p, G)) return;
       if (G.phase === "vote" || G.phase === "runoff") {
         if (p === me || (G.phase === "runoff" && !G.runoff.includes(p))) return;
-        const f = G.phase === "vote" ? "votes" : "votes2";
-        await updateDoc(wwSub("days", G.day), { [`${f}.${me}`]: p, last: me });
+        await wwVote(p);
         return;
       }
       if (G.phase !== "night") return;
@@ -30023,23 +29861,28 @@ draw();
         if ((ww.secret.mates || []).includes(p) || p === me) return;
         await setDoc(wwSub("acts", `${G.day}_wolf`), { target: p, by: me, at: serverTimestamp() });
       } else if (role === "knight" && G.day >= 1) {
-        if (p === me) return;
-        if (ww.acts.get(`${G.day - 1}_guard`)?.target === p || wwLastGuard() === p) { toast("前の夜と同じ人は守れません", "error"); return; }
-        await setDoc(wwSub("acts", `${G.day}_guard`), { target: p, by: me, at: serverTimestamp() });
-        store.set(`chatter:wwguard:${G.id}`, JSON.stringify({ d: G.day, p }));
+        // 騎士：自分も、前の夜と同じ人も守れる。騎士が何人いても、自分の分だけを書く
+        await setDoc(wwSub("acts", `${G.day}_guard`), { targets: { [me]: p }, at: serverTimestamp() }, { merge: true });
       } else if (role === "seer") {
-        if (p === me || ww.results.has(`${G.day}_seer`)) return;
+        const id = wwResultId(G.day, "seer");
+        if (p === me || ww.results.has(id)) return;
         for (const wolf of [true, false]) {
           const data = { target: p, by: me, wolf, at: serverTimestamp() };
-          if (await wwTry(() => runTransaction(db, async (tx) => { tx.set(wwSub("results", `${G.day}_seer`), data); }))) { ww.results.set(`${G.day}_seer`, { ...data, at: null }); wwRender(); return; }
+          if (await wwTry(() => runTransaction(db, async (tx) => { tx.set(wwSub("results", id), data); }))) { ww.results.set(id, { ...data, at: null }); wwRender(); return; }
         }
         toast("占えませんでした", "error");
       }
     }
-    const wwLastGuard = () => { const g = store.json(`chatter:wwguard:${ww.gid}`, null); return g && g.d === (ww.game?.day ?? 0) - 1 ? g.p : null; };
+    // 投票（p が '' なら棄権）
+    async function wwVote(p) {
+      const G = ww.game, me = wwMe();
+      if (!G || (G.phase !== "vote" && G.phase !== "runoff") || !wwAlive(me, G)) return;
+      const f = G.phase === "vote" ? "votes" : "votes2";
+      await updateDoc(wwSub("days", G.day), { [`${f}.${me}`]: p, last: me });
+    }
     // 霊媒師：夜になったら、その日に処刑された人を自動で調べる
     async function wwMediumAuto(G) {
-      const id = `${G.day}_medium`;
+      const id = wwResultId(G.day, "medium");
       if (wwMyRole() !== "medium" || G.phase !== "night" || G.day < 1 || !G.executed || !wwAlive(wwMe(), G) || ww.results.has(id) || ww.mediumTried === id || wwResultsLoaded !== G.id) return;
       ww.mediumTried = id; // 1晩に1回だけ書いてみる（読み込み前などで失敗しても、何度も書かない）
       for (const wolf of [true, false]) {
@@ -30084,12 +29927,15 @@ draw();
       if (ch === "wolf") return "人狼チャットは夜だけ話せます";
       return "このチャットには書き込めません";
     }
-    // 「もう一度」（ホスト）：同じ設定・同じボットで新しい部屋を作る。ほかの人には「新しい部屋に参加」が出る
+    // 「もう一度」（ホスト）：同じ設定で新しい部屋を作る。ほかの人には「新しい部屋に参加」が出る
     async function wwAgain() {
       const G = ww.game;
       if (!G || G.status !== "ended" || G.host !== wwMe()) return;
       const fd = new FormData();
-      fd.set("name", G.name); fd.set("cap", G.cap); fd.set("talk", G.talk); fd.set("bots", Object.keys(G.bots || {}).length);
+      fd.set("name", G.name); fd.set("cap", G.cap);
+      if (G.auto) fd.set("auto", "on");
+      WW_ROLE_KEYS.forEach((k) => fd.set(`r-${k}`, G.roles[k]));
+      WW_TIME_KEYS.forEach((k) => fd.set(`t-${k}`, wwTime(G, k)));
       await wwCreate(fd, G.id);
     }
     async function wwGoNext() {
@@ -30105,11 +29951,52 @@ draw();
         await wwJoinWith(next, "");
       } catch (e) { console.error(e); toast(errMsg(e), "error"); wwBackToList(); }
     }
+    // ---- 推理用の目印（このブラウザにだけ残す。ほかの人には見えない） ----
+    let wwMarkFor = null;
+    function openWwMarks(p) {
+      const G = ww.game;
+      if (!G || !G.players?.[p] || p === wwMe()) return;
+      wwMarkFor = p;
+      openModal(`
+        ${modalHead(`🏷️ ${esc(wwName(p, G))}さんに目印を付ける`, `推理の整理用です。あなたの画面にだけ出ます（${WW_MARK_MAX}つまで）`)}
+        <div id="ww-mark-body" class="px-6 pb-6"></div>`, () => { wwMarkFor = null; });
+      wwRenderMarks();
+    }
+    function wwRenderMarks() {
+      const body = $("#ww-mark-body");
+      if (!body || !wwMarkFor) return;
+      const mine = wwMarksOf(wwMarkFor);
+      body.innerHTML = `
+        <div class="grid grid-cols-2 gap-2">${WW_MARKS.map((m) => {
+          const on = mine.includes(m.id);
+          return `<button type="button" data-action="ww-mark-toggle" data-id="${m.id}" class="flex items-center gap-2 p-2.5 rounded-xl text-sm text-left ${on ? "bg-indigo-600 text-white" : "bg-slate-50 text-slate-700 hover:bg-slate-100"}" aria-pressed="${on}">
+            <span class="text-lg leading-none">${m.emoji}</span><span>${esc(m.label)}</span>${on ? `<span class="ml-auto">${icon("check", "w-4 h-4")}</span>` : ""}</button>`;
+        }).join("")}</div>
+        <div class="flex gap-2 mt-4">
+          <button type="button" data-action="ww-mark-clear" class="btn-secondary flex-1" ${mine.length ? "" : "disabled"}>すべて外す</button>
+          <button type="button" data-close class="btn-primary flex-1">閉じる</button>
+        </div>`;
+    }
+    function wwSetMarks(p, list) {
+      const all = wwMarks();
+      if (list.length) all[p] = list; else delete all[p];
+      store.set(wwMarksKey(), JSON.stringify(all));
+      wwRenderMarks();
+      wwRender();
+    }
+    function wwToggleMark(id) {
+      const p = wwMarkFor;
+      if (!p || !WW_MARK_BY_ID[id]) return;
+      const mine = wwMarksOf(p);
+      if (mine.includes(id)) wwSetMarks(p, mine.filter((x) => x !== id));
+      else if (mine.length >= WW_MARK_MAX) toast(`目印は1人に${WW_MARK_MAX}つまでです`, "error");
+      else wwSetMarks(p, [...mine, id]);
+    }
 
     // ---- ごほうび（終わったら自動で受け取る）：記録・コイン（1日5回まで）・ランキング・実績 ----
     async function wwClaim(G) {
       const me = state.me;
-      if (!me || ww.claimedGid === G.id || !(G.humans || []).includes(me.id) || isRestricted(me)) return;
+      if (!me || ww.claimedGid === G.id || !G.players?.[me.id] || isRestricted(me)) return;
       ww.claimedGid = G.id;
       try {
         const sec = await getDoc(wwSub("secrets", me.id, G.id));
@@ -30193,13 +30080,13 @@ draw();
           getDocs(collection(db, "werewolf", G.id, "acts")), getDocs(collection(db, "werewolf", G.id, "results")), getDoc(wwSub("hidden", "state", G.id)),
         ]);
         const A = new Map(acts.docs.map((d) => [d.id, d.data()]));
-        if (role === "seer" && results.docs.some((d) => d.id.endsWith("_seer") && d.data().by === me && d.data().wolf)) got("ww-seer");
-        if (role === "medium" && results.docs.some((d) => d.id.endsWith("_medium") && d.data().by === me && d.data().wolf)) got("ww-medium");
+        if (role === "seer" && results.docs.some((d) => d.id.includes("_seer_") && d.data().by === me && d.data().wolf)) got("ww-seer");
+        if (role === "medium" && results.docs.some((d) => d.id.includes("_medium_") && d.data().by === me && d.data().wolf)) got("ww-medium");
         if (role === "knight") {
           for (const [id, a] of A) {
-            if (!id.endsWith("_guard") || a.by !== me) continue;
+            if (!id.endsWith("_guard") || !a.targets?.[me]) continue;
             const w = A.get(id.replace("_guard", "_wolf"));
-            if (w && w.target === a.target) { got("ww-guard"); break; }
+            if (w && w.target === a.targets[me]) { got("ww-guard"); break; }
           }
         }
         const wolves = hidden.exists() ? hidden.data().wolves : [];
@@ -30235,7 +30122,7 @@ draw();
       wwRender();
       renderSidebar();
     }
-    // 人狼の画面を閉じたとき（部屋の購読は、ゲームが続いている間は続ける：フェーズを進める・ボットを動かすため）
+    // 人狼の画面を閉じたとき（部屋の購読は、ゲームが続いている間は続ける：フェーズを進めるため）
     function wwPaneClosed() {
       $("#ww-root").hidden = true;
       $("#ww-root").innerHTML = "";
@@ -30329,9 +30216,8 @@ draw();
       const w = state.wallet?.ww;
       const todayN = w && w.day === slotDay() ? w.n : 0;
       const rows = ww.list.map((g) => {
-        const n = Object.keys(g.players).length + Object.keys(g.bots || {}).length;
+        const n = Object.keys(g.players).length;
         const playing = g.status === "playing";
-        const nb = Object.keys(g.bots || {}).length;
         return `
           <div class="flex items-center gap-3 p-3 rounded-2xl bg-white ring-1 ring-slate-200">
             ${avatar(g.host, userName(g.host, g.players?.[g.host]?.n), "w-10 h-10 text-sm")}
@@ -30341,7 +30227,7 @@ draw();
                 ${g.lock ? `<span class="text-slate-400 shrink-0" title="合言葉あり">${icon("lock", "w-3.5 h-3.5")}</span>` : ""}
                 <span class="shrink-0 px-1.5 py-px rounded-md text-[10px] font-semibold ${playing ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-700"}">${playing ? `${g.day}日目` : "募集中"}</span>
               </div>
-              <div class="text-xs text-slate-500 truncate">${n}/${g.cap}人${nb ? `（ボット${nb}）` : ""} ・ 議論${g.talk / 60}分 ・ ホスト ${esc(userName(g.host, g.players?.[g.host]?.n))}</div>
+              <div class="text-xs text-slate-500 truncate">${n}/${g.cap}人 ・ 議論${wwSecText(wwTime(g, "day"))} ・ ホスト ${esc(userName(g.host, g.players?.[g.host]?.n))}</div>
             </div>
             ${playing
               ? ((g.players[me]) ? `<button type="button" data-action="ww-enter" data-id="${esc(g.id)}" class="btn-chip shrink-0 bg-indigo-600 text-white hover:bg-indigo-500">戻る</button>`
@@ -30358,7 +30244,7 @@ draw();
                 <div class="text-4xl">🐺</div>
                 <div class="min-w-0 flex-1">
                   <div class="text-lg font-bold">人狼ゲーム</div>
-                  <p class="text-sm leading-relaxed" style="opacity:.75">村にまぎれた人狼を、話し合いと投票で見つけよう。4〜12人（ボットも入れられます）</p>
+                  <p class="text-sm leading-relaxed" style="opacity:.75">村にまぎれた人狼を、話し合いと投票で見つけよう。4〜12人で遊べます</p>
                 </div>
               </div>
               <div class="mt-3 flex flex-wrap gap-2 text-xs">
@@ -30373,34 +30259,36 @@ draw();
             </div>
             <div>
               <p class="px-1 pb-2 text-xs font-medium text-slate-400">部屋の一覧（30分以内に動きがあった部屋）</p>
-              <div class="space-y-2">${!ww.listLoaded ? skeleton() : rows || emptyList("game", "いまは部屋がありません", "「部屋を作る」から始めましょう。ボットを入れれば1人でも遊べます。")}</div>
+              <div class="space-y-2">${!ww.listLoaded ? skeleton() : rows || emptyList("game", "いまは部屋がありません", "「部屋を作る」から始めて、みんなを誘いましょう。")}</div>
             </div>
           </div>
         </div>`;
     }
     function wwRolesText(roles, n) {
       const r = roles;
-      const v = n - WW_ROLE_KEYS.reduce((s, k) => s + r[k], 0);
+      const v = n - wwRoleSum(r);
       return [...WW_ROLE_KEYS.filter((k) => r[k]).map((k) => `${WW_ROLES[k].emoji}${WW_ROLES[k].name}${r[k] > 1 ? `×${r[k]}` : ""}`), v > 0 ? `🧑‍🌾村人×${v}` : ""].filter(Boolean).join(" ");
     }
+    const wwTimesText = (G) => WW_TIME_KEYS.map((k) => `${WW_TIME_OPTIONS[k].label.replace(/（.*）/, "")} ${wwSecText(wwTime(G, k))}`).join(" ・ ");
     // ロビー（始まる前）
     function wwLobbyHtml(G) {
       const me = wwMe(), host = G.host === me;
       const all = wwAll(G);
       const roles = G.auto ? wwPreset(all.length) : G.roles;
       const ok = all.length >= 4 && wwRolesOk(roles, all.length);
-      const notReady = Object.keys(G.players).filter((p) => p !== G.host && !G.players[p].ready);
-      const people = Object.keys(G.players).sort((a, b) => (G.players[a].j || 0) - (G.players[b].j || 0));
+      const notReady = all.filter((p) => p !== G.host && !G.players[p].ready);
+      const people = all.sort((a, b) => (G.players[a].j || 0) - (G.players[b].j || 0));
       const row = (p) => `
         <div class="flex items-center gap-3 p-2 rounded-xl bg-white ring-1 ring-slate-100">
-          ${wwIsBot(p) ? wwAvatar(p) : profileLink(p, wwAvatar(p))}
+          ${profileLink(p, wwAvatar(p))}
           <div class="min-w-0 flex-1">
             <div class="text-sm font-semibold text-slate-800 truncate">${esc(wwName(p, G))}${p === me ? ` <span class="font-normal text-slate-400">(あなた)</span>` : ""}</div>
-            <div class="text-[11px] text-slate-400">${wwIsBot(p) ? "ボット" : p === G.host ? "ホスト" : `@${esc(p)}`}</div>
+            <div class="text-[11px] text-slate-400">${p === G.host ? "ホスト" : `@${esc(p)}`}</div>
           </div>
-          ${wwIsBot(p) || p === G.host || G.players[p]?.ready ? `<span class="text-xs font-semibold text-emerald-600">${icon("check", "w-4 h-4 inline -mt-0.5")}OK</span>` : `<span class="text-xs text-slate-400">準備中</span>`}
+          ${p === G.host || G.players[p]?.ready ? `<span class="text-xs font-semibold text-emerald-600">${icon("check", "w-4 h-4 inline -mt-0.5")}OK</span>` : `<span class="text-xs text-slate-400">準備中</span>`}
           ${host && p !== me ? `<button type="button" data-action="ww-remove" data-id="${esc(p)}" class="icon-btn w-8 h-8" aria-label="外す" title="外す">${icon("x", "w-4 h-4")}</button>` : ""}
         </div>`;
+      const roleNote = all.length < 4 ? "" : ok ? "" : `<div class="mt-1 text-xs text-rose-600">${all.length}人では人狼が多すぎるか、役職の合計が多すぎます（ホストが設定を見直してください）</div>`;
       return `
         <div class="rounded-2xl bg-white ring-1 ring-slate-200 p-4">
           <div class="flex items-center gap-2">
@@ -30408,15 +30296,14 @@ draw();
             ${G.lock ? `<span class="text-slate-400" title="合言葉あり">${icon("lock", "w-4 h-4")}</span>` : ""}
             ${host ? `<button type="button" data-action="ww-settings" class="ml-auto btn-chip py-1 text-xs bg-slate-100 text-slate-600 hover:bg-slate-200">${icon("cog", "w-3.5 h-3.5")}設定</button>` : ""}
           </div>
-          <div class="mt-1 text-xs text-slate-500 leading-relaxed">定員 ${G.cap}人 ・ 議論 ${G.talk / 60}分 ・ ${G.auto ? "おすすめの構成" : "役職を指定"}</div>
+          <div class="mt-1 text-xs text-slate-500 leading-relaxed">定員 ${G.cap}人 ・ ${G.auto ? "おすすめの構成" : "役職の人数を指定"}</div>
           <div class="mt-1 text-xs text-slate-600">${all.length}人で始めると：${wwRolesText(roles, Math.max(all.length, 4))}</div>
+          ${roleNote}
+          <div class="mt-1 text-[11px] text-slate-400 leading-relaxed">⏱ ${wwTimesText(G)}</div>
         </div>
         <div>
-          <div class="flex items-center px-1 pb-2">
-            <span class="text-xs font-semibold text-slate-500">参加者 ${all.length}/${G.cap}</span>
-            ${host ? `<button type="button" data-action="ww-add-bot" class="ml-auto btn-chip py-1 text-xs bg-indigo-50 text-indigo-600 hover:bg-indigo-100" ${all.length >= G.cap ? "disabled" : ""}>🤖 ボットを追加</button>` : ""}
-          </div>
-          <div class="space-y-1.5">${[...people, ...Object.keys(G.bots || {}).sort()].map(row).join("")}</div>
+          <div class="flex items-center px-1 pb-2"><span class="text-xs font-semibold text-slate-500">参加者 ${all.length}/${G.cap}</span></div>
+          <div class="space-y-1.5">${people.map(row).join("")}</div>
         </div>
         <div class="flex flex-wrap gap-2">
           ${host
@@ -30424,7 +30311,7 @@ draw();
             : wwIn(G) ? `<button type="button" data-action="ww-ready" class="${G.players[me].ready ? "btn-secondary" : "btn-primary"} flex-1">${G.players[me].ready ? "準備OKを取り消す" : "準備OK"}</button>` : ""}
           <button type="button" data-action="ww-leave" class="btn-secondary">${host ? "解散" : wwIn(G) ? "退出" : "一覧へ"}</button>
         </div>
-        <p class="text-xs text-slate-400 px-1">${host ? (all.length < 4 ? "4人以上（ボットを含む）で始められます。" : notReady.length ? `準備OKを待っています：${notReady.map((p) => esc(wwName(p, G))).join("、")}` : "全員の準備ができました。") : "ホストがゲームを始めるのを待っています。"}${Object.keys(G.bots || {}).length ? " ボットはホストのブラウザが動かします（ホストはボットの役職だけ分かってしまいます）。" : ""}</p>`;
+        <p class="text-xs text-slate-400 px-1">${host ? (all.length < 4 ? "4人以上で始められます。" : notReady.length ? `準備OKを待っています：${notReady.map((p) => esc(wwName(p, G))).join("、")}` : "全員の準備ができました。") : "ホストがゲームを始めるのを待っています。"}</p>`;
     }
     // ゲーム中・終わったあと
     function wwGameHtml(G) {
@@ -30443,6 +30330,7 @@ draw();
               ${R ? `<span class="ml-auto text-[11px] px-2 py-0.5 rounded-full ${R.team === "wolf" ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-700"}">${R.team === "wolf" ? "人狼の陣営" : "村人の陣営"}</span>` : ""}
             </summary>
             ${R ? `<p class="text-xs text-slate-500 mt-2 leading-relaxed">${R.desc}${role === "wolf" ? `<br>仲間：${mates || "いません（1人です）"}` : ""}</p>` : ""}
+            <p class="text-[11px] text-slate-400 mt-1">この村：${wwRolesText(G.roles, wwAll(G).length)}</p>
           </details>`);
       } else if (wwSpect(G)) {
         parts.push(`<div class="rounded-2xl bg-white ring-1 ring-slate-200 p-3 text-sm text-slate-600">👀 観戦中です（役職は終わるまで見えません。「霊界」で死んだ人と話せます）</div>`);
@@ -30464,31 +30352,33 @@ draw();
         : `<div class="rounded-2xl ${cls} p-3 text-sm text-slate-700 leading-relaxed">${html}</div>`;
       if (G.status === "ended") return "";
       const d = G.day;
+      const seerId = wwResultId(d, "seer"), mediumId = wwResultId(d, "medium");
       if (G.phase === "night") {
         if (!alive) return box(`🌙 夜です。人狼・占い師・騎士が行動しています`, "night");
         if (d === 0) {
-          if (role === "seer") return box(ww.results.get("0_seer") ? wwSeerResult("0_seer") : "🔮 最初の夜です。<b>占う人を1人選んでください</b>（下の参加者を押す）", "night");
+          if (role === "seer") return box(ww.results.get(seerId) ? wwSeerResult(seerId) : "🔮 最初の夜です。<b>占う人を1人選んでください</b>（下の参加者を押す）", "night");
           return box(`🌙 最初の夜です。役職を確かめましょう${role === "wolf" ? "。人狼チャットで仲間と相談できます（最初の夜は襲えません）" : ""}`, "night");
         }
         if (role === "wolf") { const a = ww.acts.get(`${d}_wolf`); return box(`🐺 <b>今夜襲う人を選んでください</b>（人狼のだれかが最後に選んだ人になります）${a ? `<br>いまの狙い：<b>${esc(wwName(a.target, G))}</b>${a.by !== me ? `（${esc(wwName(a.by, G))}が選択）` : ""}` : ""}`, "wolf"); }
-        if (role === "seer") return box(ww.results.get(`${d}_seer`) ? wwSeerResult(`${d}_seer`) : "🔮 <b>占う人を1人選んでください</b>", "night");
-        if (role === "knight") { const a = ww.acts.get(`${d}_guard`); return box(`🛡️ <b>今夜守る人を選んでください</b>（自分と、前の夜と同じ人は選べません）${a ? `<br>守る人：<b>${esc(wwName(a.target, G))}</b>` : ""}`, "night"); }
-        if (role === "medium") { const r = ww.results.get(`${d}_medium`); return box(r ? `👻 処刑された <b>${esc(wwName(r.target, G))}</b> は、人狼${r.wolf ? "<b style='color:#fda4af'>でした</b>" : "ではありませんでした"}` : G.executed ? "👻 処刑された人を調べています…" : "👻 今日は処刑された人がいないので、調べられません", "night"); }
+        if (role === "seer") return box(ww.results.get(seerId) ? wwSeerResult(seerId) : "🔮 <b>占う人を1人選んでください</b>", "night");
+        if (role === "knight") { const t = ww.acts.get(`${d}_guard`)?.targets?.[me]; return box(`🛡️ <b>今夜守る人を選んでください</b>（自分も、前の夜と同じ人も選べます。朝まで選び直せます）${t ? `<br>守る人：<b>${esc(wwName(t, G))}</b>` : ""}`, "night"); }
+        if (role === "medium") { const r = ww.results.get(mediumId); return box(r ? `👻 処刑された <b>${esc(wwName(r.target, G))}</b> は、人狼${r.wolf ? "<b style='color:#fda4af'>でした</b>" : "ではありませんでした"}` : G.executed ? "👻 処刑された人を調べています…" : "👻 今日は処刑された人がいないので、調べられません", "night"); }
         return box("🌙 夜です。朝になるのを待ちましょう…", "night");
       }
       if (G.phase === "morning") return box(G.victim ? `🌅 朝になりました。<b>${esc(wwName(G.victim, G))}</b> さんが無残な姿で見つかりました…` : "🌅 朝になりました。昨夜はだれも襲われませんでした", "bg-amber-50 ring-1 ring-amber-200");
       if (G.phase === "day") {
-        const hs = G.alive.filter((p) => G.players[p]);
-        const n = (G.skip || []).filter((p) => hs.includes(p)).length;
-        return box(`☀️ 議論の時間です。チャットで話し合いましょう${alive ? `<div class="mt-2 flex items-center gap-2"><button type="button" data-action="ww-skip" class="btn-chip bg-slate-100 text-slate-600 hover:bg-slate-200" ${(G.skip || []).includes(me) ? "disabled" : ""}>⏩ 時短${(G.skip || []).includes(me) ? "済み" : ""}</button><span class="text-xs text-slate-400">${n}/${hs.length}人（全員で投票へ）</span></div>` : ""}`);
+        const n = (G.skip || []).filter((p) => G.alive.includes(p)).length;
+        const first = d === 1;
+        return box(`☀️ 議論の時間です。チャットで話し合いましょう${first ? "<br><b>1日目は投票はありません。</b>議論のあと夜になります" : ""}${alive ? `<div class="mt-2 flex items-center gap-2"><button type="button" data-action="ww-skip" class="btn-chip bg-slate-100 text-slate-600 hover:bg-slate-200" ${(G.skip || []).includes(me) ? "disabled" : ""}>⏩ 時短${(G.skip || []).includes(me) ? "済み" : ""}</button><span class="text-xs text-slate-400">${n}/${G.alive.length}人（全員で${first ? "夜" : "投票"}へ）</span></div>` : ""}`);
       }
       if (G.phase === "vote" || G.phase === "runoff") {
         const v = ww.days.get(d)?.[G.phase === "vote" ? "votes" : "votes2"] || {};
         const mine = v[me];
-        const n = G.alive.filter((p) => v[p]).length;
-        return box(`🗳️ <b>${G.phase === "runoff" ? `決選投票です（${G.runoff.map((p) => esc(wwName(p, G))).join("・")}）` : "処刑する人に投票してください"}</b>${alive ? `<br>${mine ? `あなたの投票：<b>${esc(wwName(mine, G))}</b>（締め切りまで変えられます）` : "下の参加者を押して投票"}` : ""}<div class="text-xs text-slate-400 mt-1">投票済み ${n}/${G.alive.length}人 ・ 結果は締め切りのあとに出ます</div>`, "bg-white ring-2 ring-indigo-300");
+        const n = G.alive.filter((p) => typeof v[p] === "string").length;
+        const mineText = mine === undefined ? "下の参加者を押して投票するか、棄権できます" : mine === "" ? "あなたは<b>棄権</b>しました（締め切りまで変えられます）" : `あなたの投票：<b>${esc(wwName(mine, G))}</b>（締め切りまで変えられます）`;
+        return box(`🗳️ <b>${G.phase === "runoff" ? `決選投票です（${G.runoff.map((p) => esc(wwName(p, G))).join("・")}）` : "処刑する人に投票してください"}</b>${alive ? `<br>${mineText}<div class="mt-2"><button type="button" data-action="ww-abstain" class="btn-chip bg-slate-100 text-slate-600 hover:bg-slate-200" ${mine === "" ? "disabled" : ""}>🙅 棄権する</button></div>` : ""}<div class="text-xs text-slate-400 mt-1">投票済み ${n}/${G.alive.length}人（棄権を含む） ・ 結果は締め切りのあとに出ます</div>`, "bg-white ring-2 ring-indigo-300");
       }
-      if (G.phase === "evening") return box(G.executed ? `⚖️ 投票の結果、<b>${esc(wwName(G.executed, G))}</b> さんが処刑されました` : "⚖️ だれも投票しなかったので、今日は処刑はありません", "bg-orange-50 ring-1 ring-orange-200");
+      if (G.phase === "evening") return box(G.executed ? `⚖️ 投票の結果、<b>${esc(wwName(G.executed, G))}</b> さんが処刑されました` : "⚖️ 票が入らなかったので、今日は処刑はありません", "bg-orange-50 ring-1 ring-orange-200");
       return "";
     }
     function wwSeerResult(id) {
@@ -30498,14 +30388,15 @@ draw();
     // 押せる人（夜の行動・投票の対象）
     function wwPickable(G, p) {
       const me = wwMe(), role = wwMyRole();
-      if (G.status !== "playing" || !wwAlive(me, G) || !wwIn(G) || !wwAlive(p, G) || p === me) return false;
+      if (G.status !== "playing" || !wwAlive(me, G) || !wwIn(G) || !wwAlive(p, G)) return false;
+      if (G.phase === "night" && role === "knight" && G.day >= 1) return true; // 騎士は自分も守れる
+      if (p === me) return false;
       if (G.phase === "vote") return true;
       if (G.phase === "runoff") return G.runoff.includes(p);
       if (G.phase !== "night") return false;
-      if (role === "seer") return !ww.results.has(`${G.day}_seer`);
+      if (role === "seer") return !ww.results.has(wwResultId(G.day, "seer"));
       if (G.day < 1) return false;
       if (role === "wolf") return !(ww.secret?.mates || []).includes(p);
-      if (role === "knight") return wwLastGuard() !== p;
       return false;
     }
     function wwPlayersHtml(G) {
@@ -30515,50 +30406,68 @@ draw();
       const votes = ww.days.get(d)?.votes || {};
       const tally = showVotes ? wwTally(votes, wwAll(G), wwAll(G)).counts : {};
       const myVote = (G.phase === "vote" || G.phase === "runoff") ? ww.days.get(d)?.[G.phase === "vote" ? "votes" : "votes2"]?.[me] : null;
-      const act = G.phase === "night" ? (ww.acts.get(`${d}_${wwMyRole() === "wolf" ? "wolf" : "guard"}`)?.target || ww.results.get(`${d}_seer`)?.target) : null;
-      // 占い師：自分の結果の印
+      const role = wwMyRole();
+      const act = G.phase !== "night" ? null
+        : role === "wolf" ? ww.acts.get(`${d}_wolf`)?.target
+        : role === "knight" ? ww.acts.get(`${d}_guard`)?.targets?.[me]
+        : role === "seer" ? ww.results.get(wwResultId(d, "seer"))?.target : null;
+      // 占いの結果の印（自分の結果。死んだあと・終わったあとは全員の分）
       const seerMarks = {};
-      for (const [id, r] of ww.results) if (id.endsWith("_seer") && (r.by === me || wwSeeAll(G))) seerMarks[r.target] = r.wolf;
-      const people = [...Object.keys(G.players).sort((a, b) => (G.players[a].j || 0) - (G.players[b].j || 0)), ...Object.keys(G.bots || {}).sort()];
+      for (const [id, r] of ww.results) if (id.includes("_seer_") && (r.by === me || wwSeeAll(G))) seerMarks[r.target] = r.wolf;
+      const people = wwAll(G).sort((a, b) => (G.players[a].j || 0) - (G.players[b].j || 0));
       const cards = people.map((p) => {
         const alive = wwAlive(p, G);
-        const role = ww.known.get(p);
-        const R = role && (p === me || wwSeeAll(G) || (wwMyRole() === "wolf" && role === "wolf")) ? WW_ROLES[role] : null;
+        const known = ww.known.get(p);
+        const R = known && (p === me || wwSeeAll(G) || (role === "wolf" && known === "wolf")) ? WW_ROLES[known] : null;
         const can = wwPickable(G, p);
-        const chosen = p === myVote || p === act;
-        const mark = p in seerMarks ? `<span class="text-[10px] px-1 rounded ${seerMarks[p] ? "bg-rose-500 text-white" : "bg-sky-100 text-sky-700"}">${seerMarks[p] ? "●黒" : "○白"}</span>` : "";
+        const chosen = (myVote && p === myVote) || p === act;
+        const seer = p in seerMarks ? `<span class="text-[10px] px-1 rounded ${seerMarks[p] ? "bg-rose-500 text-white" : "bg-sky-100 text-sky-700"}">${seerMarks[p] ? "●黒" : "○白"}</span>` : "";
         const skip = G.phase === "day" && (G.skip || []).includes(p) ? `<span class="text-[10px] text-slate-400">⏩</span>` : "";
-        const tag = `${can ? "button" : "div"}`;
+        const tag = can ? "button" : "div";
+        const marks = p !== me ? wwMarkChips(p, "text-[13px] leading-none") : "";
         return `
-          <${tag} ${can ? `type="button" data-action="ww-pick" data-id="${esc(p)}"` : ""} class="relative flex flex-col items-center gap-1 p-2 rounded-2xl text-center transition ${chosen ? "bg-indigo-100 ring-2 ring-indigo-500" : "bg-white ring-1 ring-slate-200"} ${can ? "hover:ring-indigo-400 hover:bg-indigo-50 cursor-pointer" : ""} ${alive ? "" : "opacity-50 grayscale"}">
-            ${wwAvatar(p, "w-11 h-11 text-base", G)}
-            <div class="w-full text-xs font-semibold text-slate-800 truncate">${esc(wwName(p, G))}</div>
-            <div class="flex items-center justify-center gap-1 min-h-[16px] flex-wrap">
-              ${p === me ? `<span class="text-[10px] text-indigo-600 font-semibold">あなた</span>` : ""}
-              ${R ? `<span class="text-[10px]">${R.emoji}${R.name}</span>` : ""}
-              ${mark}${skip}
-              ${!alive ? `<span class="text-[10px] text-slate-500">💀</span>` : ""}
-              ${showVotes && tally[p] ? `<span class="text-[10px] font-bold text-rose-600">${tally[p]}票</span>` : ""}
-            </div>
-          </${tag}>`;
+          <div class="relative">
+            <${tag} ${can ? `type="button" data-action="ww-pick" data-id="${esc(p)}"` : ""} class="w-full h-full flex flex-col items-center gap-1 p-2 pt-2.5 rounded-2xl text-center transition ${chosen ? "bg-indigo-100 ring-2 ring-indigo-500" : "bg-white ring-1 ring-slate-200"} ${can ? "hover:ring-indigo-400 hover:bg-indigo-50 cursor-pointer" : ""} ${alive ? "" : "opacity-50 grayscale"}">
+              ${wwAvatar(p, "w-11 h-11 text-base", G)}
+              <div class="w-full text-xs font-semibold text-slate-800 truncate">${esc(wwName(p, G))}</div>
+              <div class="flex items-center justify-center gap-1 min-h-[16px] flex-wrap">
+                ${p === me ? `<span class="text-[10px] text-indigo-600 font-semibold">あなた</span>` : ""}
+                ${R ? `<span class="text-[10px]">${R.emoji}${R.name}</span>` : ""}
+                ${seer}${skip}
+                ${!alive ? `<span class="text-[10px] text-slate-500">💀</span>` : ""}
+                ${showVotes && tally[p] ? `<span class="text-[10px] font-bold text-rose-600">${tally[p]}票</span>` : ""}
+              </div>
+              ${marks ? `<div class="flex items-center justify-center gap-0.5">${marks}</div>` : ""}
+            </${tag}>
+            ${p !== me ? `<button type="button" data-action="ww-mark" data-id="${esc(p)}" class="absolute top-1 right-1 w-6 h-6 rounded-full grid place-items-center text-[12px] bg-white/90 ring-1 ring-slate-200 hover:bg-slate-100" aria-label="${esc(wwName(p, G))}さんに目印を付ける" title="目印を付ける（自分にだけ見えます）">🏷️</button>` : ""}
+          </div>`;
       }).join("");
       return `
         <div>
-          <div class="px-1 pb-2 text-xs font-semibold text-slate-500">参加者${G.status === "playing" ? `（生存 ${G.alive.length}人）` : ""}</div>
+          <div class="px-1 pb-2 flex items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500">参加者${G.status === "playing" ? `（生存 ${G.alive.length}人）` : ""}</span>
+            <span class="ml-auto text-[11px] text-slate-400">🏷️ で推理用の目印（自分にだけ見えます）</span>
+          </div>
           <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">${cards}</div>
         </div>`;
     }
+    // 投票の内訳（'' は棄権）
+    const wwVoteList = (votes, G) => Object.entries(votes || {}).map(([a, b]) => `${esc(wwName(a, G))}→${b ? esc(wwName(b, G)) : "棄権"}`).join(" ／ ");
     // これまでの出来事（新しい順）
     function wwLogHtml(G) {
       const lines = [];
       for (let d = G.day; d >= 1; d--) {
         const day = ww.days.get(d);
         if (!day) continue;
-        const votes = day.votes || {};
-        if (day.executed || (d < G.day) || ["evening", "night", "end"].includes(G.phase)) {
-          const vt = Object.entries(votes);
-          if (day.executed) lines.push(`<li>⚖️ ${d}日目：<b>${esc(wwName(day.executed, G))}</b> が処刑されました${vt.length && (d < G.day || G.phase !== "vote") ? `<div class="text-[11px] text-slate-400">${vt.map(([a, b]) => `${esc(wwName(a, G))}→${esc(wwName(b, G))}`).join(" ／ ")}</div>` : ""}</li>`);
-          else if (d < G.day || G.phase === "night") lines.push(`<li>⚖️ ${d}日目：処刑はありませんでした</li>`);
+        const done = d < G.day || ["evening", "night", "end"].includes(G.phase); // その日の投票が終わっている
+        if (d === 1) {
+          if (d < G.day || G.phase === "night" || G.status === "ended") lines.push(`<li>☀️ 1日目：投票なし</li>`);
+        } else if (day.executed || done) {
+          const v1 = Object.keys(day.votes || {}).length ? wwVoteList(day.votes, G) : "";
+          const v2 = Object.keys(day.votes2 || {}).length ? wwVoteList(day.votes2, G) : "";
+          const detail = done && (v1 || v2) ? `<div class="text-[11px] text-slate-400">${v1}${v2 ? `<br>決選：${v2}` : ""}</div>` : "";
+          if (day.executed) lines.push(`<li>⚖️ ${d}日目：<b>${esc(wwName(day.executed, G))}</b> が処刑されました${detail}</li>`);
+          else if (done) lines.push(`<li>⚖️ ${d}日目：処刑はありませんでした${detail}</li>`);
         }
         lines.push(`<li>🌅 ${d}日目の朝：${day.victim ? `<b>${esc(wwName(day.victim, G))}</b> が襲われました` : "犠牲者はいませんでした"}</li>`);
       }
@@ -30571,16 +30480,18 @@ draw();
     }
     function wwEndHtml(G) {
       const me = wwMe();
-      const people = [...Object.keys(G.players), ...Object.keys(G.bots || {})];
+      const people = wwAll(G);
       const myRole = ww.known.get(me);
       const win = myRole && (wwTeam(myRole) === "wolf") === (G.winner === "wolf");
       // 夜の行動の記録
       const nights = [];
       for (let d = 0; d < G.day + 1; d++) {
-        const s = ww.results.get(`${d}_seer`), m = ww.results.get(`${d}_medium`), w = ww.acts.get(`${d}_wolf`), g = ww.acts.get(`${d}_guard`);
+        const w = ww.acts.get(`${d}_wolf`), g = ww.acts.get(`${d}_guard`);
+        const res = [...ww.results].filter(([id]) => id.startsWith(`${d}_`)).map(([, r]) => r);
         const items = [
-          w ? `🐺→${esc(wwName(w.target, G))}` : "", g ? `🛡️→${esc(wwName(g.target, G))}` : "",
-          s ? `🔮${esc(wwName(s.target, G))}${s.wolf ? "●" : "○"}` : "", m ? `👻${esc(wwName(m.target, G))}${m.wolf ? "●" : "○"}` : "",
+          w ? `🐺→${esc(wwName(w.target, G))}` : "",
+          ...Object.entries(g?.targets || {}).map(([k, t]) => `🛡️${esc(wwName(k, G))}→${esc(wwName(t, G))}`),
+          ...res.filter((r) => r.target !== undefined).map((r) => `${ww.known.get(r.by) === "medium" ? "👻" : "🔮"}${esc(wwName(r.by, G))}：${esc(wwName(r.target, G))}${r.wolf ? "●" : "○"}`),
         ].filter(Boolean);
         if (items.length) nights.push(`<li><span class="text-slate-400">${d}日目の夜</span> ${items.join(" ・ ")}</li>`);
       }
@@ -30626,7 +30537,7 @@ draw();
         <div class="flex items-start gap-2 ${m.p === wwMe() ? "flex-row-reverse" : ""}">
           ${wwAvatar(m.p, "w-7 h-7 text-xs", G)}
           <div class="min-w-0 max-w-[80%] ${m.p === wwMe() ? "text-right" : ""}">
-            <div class="text-[10px] text-slate-400">${esc(wwName(m.p, G))}${wwIsBot(m.p) ? " 🤖" : ""}</div>
+            <div class="text-[10px] text-slate-400">${esc(wwName(m.p, G))}${m.p !== wwMe() ? ` ${wwMarkChips(m.p, "text-[11px]")}` : ""}</div>
             <div class="inline-block text-left px-3 py-1.5 rounded-2xl text-sm whitespace-pre-wrap break-words ${m.p === wwMe() ? "bg-indigo-600 text-white" : ww.chatTab === "wolf" ? "bg-rose-50 text-rose-900" : ww.chatTab === "dead" ? "bg-slate-100 text-slate-700" : "bg-slate-100 text-slate-800"}">${esc(m.t)}</div>
           </div>
         </div>`).join("")
@@ -30643,12 +30554,15 @@ draw();
         ${modalHead("📖 人狼の遊び方", "村人の中にまぎれた人狼を、話し合いと投票で見つけるゲームです")}
         <div class="px-6 pb-6 space-y-3 text-sm text-slate-700 leading-relaxed">
           <div class="p-3 rounded-2xl bg-slate-50"><b>流れ</b><br>
-            0日目の夜（役職の確認・占い）→ 朝（犠牲者の発表）→ 昼の議論（${WW_TALKS[1] / 60}分など。全員の「時短」で早く終われます）→ 投票（${WW_SEC.vote}秒。同票なら決選投票、それでも同票ならランダム）→ 処刑 → 夜（${WW_SEC.night}秒）→ 朝 … をくり返します。</div>
+            0日目の夜（役職の確認・占い）→ 1日目の朝 → 1日目の昼（議論だけ。<b>投票はありません</b>）→ 夜 → 2日目の朝（犠牲者の発表）→ 昼の議論 → 投票 → 処刑 → 夜 … をくり返します。<br>
+            各フェーズの時間と役職の人数は、ホストが部屋の設定で決めます。昼は全員が「時短」を押すと早く終わります。</div>
+          <div class="p-3 rounded-2xl bg-slate-50"><b>投票</b><br>処刑したい人に投票します。<b>棄権</b>もできます。一番票の多い人が処刑され、同票なら決選投票、それでも同票ならランダムで決まります。だれにも票が入らなければ処刑はありません。</div>
           <div class="p-3 rounded-2xl bg-slate-50"><b>勝ち負け</b><br>人狼が全員いなくなれば<b>村人の勝ち</b>。生きている人狼の数が、それ以外の人の数以上になれば<b>人狼の勝ち</b>です。</div>
           <div class="space-y-1.5">${Object.values(WW_ROLES).map((r) => `<div class="flex gap-2"><span class="text-xl leading-6">${r.emoji}</span><div><b>${r.name}</b><span class="text-xs ml-1 ${r.team === "wolf" ? "text-rose-600" : "text-emerald-700"}">${r.team === "wolf" ? "人狼の陣営" : "村人の陣営"}</span><br><span class="text-slate-500">${r.desc}</span></div></div>`).join("")}</div>
+          <div class="p-3 rounded-2xl bg-slate-50"><b>目印</b><br>参加者の 🏷️ を押すと「占い師？」「人狼？」「白」などの目印を付けられます（1人に${WW_MARK_MAX}つまで）。推理の整理用で、<b>あなたの画面にだけ</b>表示されます。</div>
           <div class="p-3 rounded-2xl bg-slate-50"><b>チャット</b><br>「村」は生きている人が昼に話す場所、「人狼」は夜に人狼どうしで相談する場所、「霊界」は死んだ人と観戦者が話す場所です。死んだ人は全員の役職が見えます。処刑された人の役職は、霊媒師にしか分かりません。</div>
           <div class="p-3 rounded-2xl bg-amber-50"><b>ごほうび</b><br>5分以上続いたゲームが終わると、勝てば ${WW_COIN_WIN.toLocaleString()}コイン、負けても ${WW_COIN_LOSE}コイン（1日${WW_DAILY}回まで）。勝った回数はランキングに載ります。</div>
-          <div class="p-3 rounded-2xl bg-slate-50 text-xs text-slate-500">役職を配るのはホストのブラウザです。仕組みの上では、ホストが開発者ツールを使えば配役を見られます。ボットを入れたときは、ボットを動かす人（ホスト）はボットの役職が分かります。</div>
+          <div class="p-3 rounded-2xl bg-slate-50 text-xs text-slate-500">役職を配るのはホストのブラウザです。仕組みの上では、ホストが開発者ツールを使えば配役を見られます。</div>
         </div>`);
     }
 
@@ -30675,12 +30589,15 @@ draw();
       "ww-leave": wwBusyGuard(() => wwLeave()),
       "ww-back": () => wwBackToList(),
       "ww-ready": wwBusyGuard(() => wwToggleReady()),
-      "ww-add-bot": wwBusyGuard(() => wwAddBot()),
       "ww-remove": wwBusyGuard((el) => wwRemove(el.dataset.id)),
       "ww-settings": () => openWwSettings(),
       "ww-start": wwBusyGuard(() => wwStart()),
       "ww-pick": wwBusyGuard((el) => wwPick(el.dataset.id)),
       "ww-skip": wwBusyGuard(() => wwSkip()),
+      "ww-abstain": wwBusyGuard(() => wwVote("")),
+      "ww-mark": (el) => openWwMarks(el.dataset.id),
+      "ww-mark-toggle": (el) => wwToggleMark(el.dataset.id),
+      "ww-mark-clear": () => { if (wwMarkFor) wwSetMarks(wwMarkFor, []); },
       "ww-chat-tab": (el) => { if (WW_CHANNELS[el.dataset.tab]) { ww.chatTab = el.dataset.tab; wwRenderChat(); } },
       "ww-again": wwBusyGuard(() => wwAgain()),
       "ww-next": () => wwGoNext(),
