@@ -175,6 +175,7 @@
     }
     /* ダークモードで、変数の差し替えだけでは見分けにくい所 */
     html.dark body { background-color: rgb(2 6 23); }
+    .board-flash { background-color: rgb(250 204 21 / .22) !important; transition: none !important; }
     html.dark #modal-root > [data-close] { background-color: rgb(0 0 0 / .6); }
     html.dark *, html.dark ::before, html.dark ::after { --tw-ring-offset-color: rgb(15 23 42); }
 
@@ -735,25 +736,29 @@ const firebaseConfig = {
         </div>
 
         <div class="px-4">
-          <!-- 6つのタブが横に収まるよう、アイコンを文字の上に置く -->
-          <div class="grid grid-cols-6 gap-1 p-1 bg-slate-100 rounded-2xl" role="tablist">
-            <button type="button" data-action="tab" data-tab="talk" class="tab-btn is-active flex-col gap-0.5 py-1.5 text-xs" role="tab">
+          <!-- 7つのタブが横に収まるよう、アイコンを文字の上に置く -->
+          <div class="grid grid-cols-7 gap-0.5 sm:gap-1 p-1 bg-slate-100 rounded-2xl" role="tablist">
+            <button type="button" data-action="tab" data-tab="talk" class="tab-btn is-active flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="chat" data-icon-class="w-4 h-4"></span>トーク
               <span id="unread-badge" class="absolute top-0.5 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center" hidden></span>
             </button>
-            <button type="button" data-action="tab" data-tab="users" class="tab-btn flex-col gap-0.5 py-1.5 text-xs" role="tab">
+            <button type="button" data-action="tab" data-tab="board" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
+              <span data-icon="board" data-icon-class="w-4 h-4"></span>掲示板
+              <span id="board-badge" class="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-rose-500" hidden></span>
+            </button>
+            <button type="button" data-action="tab" data-tab="users" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="user" data-icon-class="w-4 h-4"></span>ユーザー
             </button>
-            <button type="button" data-action="tab" data-tab="groups" class="tab-btn flex-col gap-0.5 py-1.5 text-xs" role="tab">
+            <button type="button" data-action="tab" data-tab="groups" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="group" data-icon-class="w-4 h-4"></span>グループ
             </button>
-            <button type="button" data-action="tab" data-tab="stickers" class="tab-btn flex-col gap-0.5 py-1.5 text-xs" role="tab">
+            <button type="button" data-action="tab" data-tab="stickers" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="sticker" data-icon-class="w-4 h-4"></span>スタンプ
             </button>
-            <button type="button" data-action="tab" data-tab="games" class="tab-btn flex-col gap-0.5 py-1.5 text-xs" role="tab">
+            <button type="button" data-action="tab" data-tab="games" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="game" data-icon-class="w-4 h-4"></span>ゲーム
             </button>
-            <button type="button" data-action="tab" data-tab="shop" class="tab-btn flex-col gap-0.5 py-1.5 text-xs" role="tab">
+            <button type="button" data-action="tab" data-tab="shop" class="tab-btn flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="shop" data-icon-class="w-4 h-4"></span>ショップ
             </button>
           </div>
@@ -861,6 +866,29 @@ const firebaseConfig = {
           <div id="ww-root" class="flex-1 min-h-0 flex flex-col bg-white" hidden></div>
           <!-- 画面の操作ボタン（ヘッダーのスイッチで出す。押すと、そのキーを押したことにしてゲームに伝える） -->
           <div id="game-pad" class="shrink-0 border-t border-slate-100 bg-white px-3 py-2.5 select-none" style="touch-action:none" hidden></div>
+        </div>
+
+        <!-- 掲示板のスレッド（掲示板タブの一覧から選ぶ。JS の board・openBoard） -->
+        <div id="board-pane" class="flex-1 min-h-0 flex flex-col" hidden>
+          <header class="flex items-center gap-1 px-2 sm:px-4 h-16 border-b border-slate-100 bg-white shrink-0">
+            <button type="button" data-action="back" class="icon-btn md:hidden" aria-label="戻る"><span data-icon="back"></span></button>
+            <div id="board-header-main" class="flex items-center gap-3 min-w-0 flex-1 pl-1"></div>
+            <button type="button" id="board-delete-btn" data-action="board-delete-thread" class="icon-btn text-rose-500" aria-label="スレッドを削除" title="スレッドを削除" hidden><span data-icon="trash"></span></button>
+            <button type="button" data-action="close-board" class="icon-btn hidden md:grid" aria-label="スレッドを閉じる" title="スレッドを閉じる"><span data-icon="x"></span></button>
+          </header>
+          <div id="board-posts" class="flex-1 min-h-0 overflow-y-auto scroll-thin bg-white"></div>
+          <form id="board-composer" class="relative border-t border-slate-100 bg-white px-3 sm:px-4 pt-3 safe-bottom shrink-0">
+            <div id="board-reply-bar" class="max-w-3xl mx-auto mb-2 flex items-center gap-2" hidden></div>
+            <div class="max-w-3xl mx-auto flex items-end gap-2">
+              <div class="flex-1 min-w-0 bg-slate-100 rounded-3xl px-4 py-2.5 border border-transparent transition focus-within:bg-white focus-within:border-indigo-300 focus-within:ring-4 focus-within:ring-indigo-500/15">
+                <textarea id="board-input" rows="1" maxlength="2000" class="block w-full resize-none bg-transparent outline-none text-base leading-6 max-h-40 placeholder:text-slate-400" placeholder="書き込む（「>>番号」で書き込みを指せます）"></textarea>
+              </div>
+              <button type="submit" id="board-send-btn" class="w-11 h-11 shrink-0 rounded-full grid place-items-center text-white bg-gradient-to-br from-indigo-600 to-violet-600 shadow-lg shadow-indigo-500/30 transition active:scale-95 disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none" aria-label="書き込む" disabled>
+                <span data-icon="send"></span>
+              </button>
+            </div>
+            <p id="board-hint" class="max-w-3xl mx-auto px-2 pt-1 pb-0.5 text-[11px] text-slate-400 flex justify-between gap-2"><span class="board-pc-hint">Ctrl + Enter で書き込み</span><span id="board-count" class="tabular-nums ml-auto">0 / 2000</span></p>
+          </form>
         </div>
       </main>
     </div>
@@ -17678,6 +17706,7 @@ draw();
       upload: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12",
       shield: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z",
       bank: "M8 14v3m4-3v3m4-3v3M3 21h18M3 10h18M3 7l9-6 9 6M4 10h16v11H4V10z",
+      board: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01",
     };
     ICONS.moon = "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z";
     ICONS.sun = "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z";
@@ -18213,6 +18242,7 @@ draw();
         unsub: { users: null, rooms: null, openChats: null, messages: null, stickers: null, publicStickers: null, reads: null, typing: null, games: null, achievements: null, champions: null, wallet: null, loan: null, loanReq: null },
       });
       closeGame();
+      boardReset();
       wwReset();
       destroyAllGames();
       clearTimeout(loanDueTimer); clearTimeout(loanPayTimer);
@@ -18711,6 +18741,7 @@ draw();
       subscribeLoan();         // 銀行からの借金と、借りたいという希望
       subscribeChampions();    // 各ゲームのランキング1位（王冠の表示）
       wwResume();              // 人狼：前に入っていた部屋の続き（フェーズを進める・ボットを動かすため）
+      subscribeBoards();       // 掲示板のスレッドの一覧（新しい書き込みの印のため）
     }
 
     // トーク一覧 = メンバーになっている DM・グループ（baseRooms）+ 参加中のオープンチャット（openChats）
@@ -18922,6 +18953,7 @@ draw();
       badge.hidden = unread === 0;
       badge.textContent = unread > 99 ? "99+" : unread;
       document.title = unread ? `(${unread}) Chatter` : "Chatter";
+      $("#board-badge").hidden = !board.threads.some(boardUnread);
 
       const publicView = state.tab === "stickers" && state.stickerView === "public";
       $("#search-wrap").hidden = publicView || state.tab === "games" || state.tab === "shop";
@@ -18931,6 +18963,7 @@ draw();
       const q = state.search.trim().toLowerCase();
       const list = $("#list");
       list.innerHTML = state.tab === "talk" ? renderTalkList(q)
+        : state.tab === "board" ? renderBoardList(q)
         : state.tab === "users" ? renderUserList(q)
         : state.tab === "stickers" ? renderStickerList(q)
         : state.tab === "games" ? renderGameList()
@@ -19134,6 +19167,422 @@ draw();
       if (view === "public" && !state.unsub.publicStickers) subscribePublicStickers();
       renderSidebar();
       $("#list").scrollTop = 0;
+    }
+
+    // ============================================================
+    // 掲示板：スレッド（boards/{id}）と、1 から順に番号が付く書き込み（boards/{id}/posts/{番号}）。
+    // 書き込みの「返信」で返信先（replyTo：番号）を付けられ、本文の「>>番号」もその書き込みへのリンクになる。
+    // 書き込みの削除は本文を消して「削除されました」と出す（番号と返信のつながりを残す）。
+    // スレッドを立てた人と管理者はスレッドごと削除できる（firestore.rules の boards と合わせる）
+    // ============================================================
+    const BOARD_TITLE_MAX = 50, BOARD_TEXT_MAX = 2000, BOARD_POST_MAX = 1000, BOARD_LIST_LIMIT = 100;
+    const board = {
+      threads: [], loaded: false, error: false, unsub: null, // 一覧（最後に書き込まれた順に BOARD_LIST_LIMIT 件）
+      openId: null, thread: null, posts: [], postsLoaded: false, unsubThread: null, unsubPosts: null, // 開いているスレッド
+      replyTo: null, sending: false, drafts: {}, rendered: false, stickBottom: false, deleting: null,
+    };
+    // 既読：スレッドID -> 最後に見たときの lastAt（ms）。_since：初めて掲示板を読み込んだ時刻（それより前の書き込みは既読扱い）
+    const boardSeenKey = () => `chatter.boardSeen.${state.me?.id}`;
+    let boardSeenCache = null;
+    function boardSeen() {
+      if (boardSeenCache?.key === boardSeenKey()) return boardSeenCache.map;
+      let map = store.json(boardSeenKey(), null);
+      if (!map || typeof map !== "object") { map = { _since: Date.now() }; store.set(boardSeenKey(), JSON.stringify(map)); }
+      boardSeenCache = { key: boardSeenKey(), map };
+      return map;
+    }
+    function boardUnread(t) {
+      if (!state.me || t.lastBy === state.me.id || t.id === board.openId) return false;
+      const seen = boardSeen();
+      return ms(t.lastAt) > Math.max(seen[t.id] || 0, seen._since || 0);
+    }
+    function markBoardSeen(t) {
+      if (!t || !state.me) return;
+      const seen = boardSeen();
+      const at = ms(t.lastAt);
+      if (!at || (seen[t.id] || 0) >= at) return;
+      seen[t.id] = at;
+      if (board.loaded && !board.error) { // 一覧から消えた（削除された・古くなった）スレッドの記録は消す
+        const ids = new Set(board.threads.map((x) => x.id));
+        for (const k of Object.keys(seen)) if (k !== "_since" && k !== t.id && !ids.has(k)) delete seen[k];
+      }
+      store.set(boardSeenKey(), JSON.stringify(seen));
+    }
+    const isBoardAdmin = () => state.me?.id === ADMIN_ID;
+
+    function subscribeBoards() {
+      board.unsub?.();
+      board.unsub = onSnapshot(query(collection(db, "boards"), orderBy("lastAt", "desc"), limit(BOARD_LIST_LIMIT)),
+        (snap) => {
+          board.threads = snap.docs.map(withId);
+          board.loaded = true;
+          board.error = false;
+          renderSidebar();
+        },
+        (e) => {
+          console.warn(e);
+          board.loaded = true;
+          board.error = true;
+          if (state.tab === "board") renderSidebar();
+        });
+    }
+    function boardReset() {
+      closeBoardPane(false);
+      board.unsub?.();
+      Object.assign(board, { threads: [], loaded: false, error: false, unsub: null, drafts: {} });
+      boardSeenCache = null;
+    }
+
+    function renderBoardList(q) {
+      const toolbar = `
+        <div class="px-2 pt-1 pb-3">
+          <button type="button" data-action="create-board" class="btn-chip w-full text-white bg-gradient-to-r from-indigo-600 to-violet-600 shadow-md shadow-indigo-500/20 hover:from-indigo-500 hover:to-violet-500">${icon("plus", "w-4 h-4")}スレッドを立てる</button>
+        </div>`;
+      if (!board.loaded) return toolbar + skeleton();
+      if (board.error) return toolbar + emptyList("alert", "掲示板を読み込めませんでした", "少し待ってから開き直してください。");
+      const list = board.threads.filter((t) => !q || String(t.title || "").toLowerCase().includes(q));
+      if (!list.length) {
+        return toolbar + (q
+          ? emptyList("search", "該当するスレッドはありません")
+          : emptyList("board", "まだスレッドがありません", "テストの答えや連絡などを<br>みんなで共有しましょう。"));
+      }
+      return toolbar + list.map((t) => {
+        const unread = boardUnread(t);
+        return `
+          <button type="button" data-action="open-board" data-id="${esc(t.id)}" class="list-row ${t.id === board.openId ? "is-active" : ""}">
+            <div class="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br ${gradientOf(t.id)} text-white grid place-items-center shadow-sm">${icon("board", "w-6 h-6")}</div>
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold truncate ${unread ? "text-slate-900" : "text-slate-800"}">${esc(t.title)}</div>
+              <div class="text-xs text-slate-400 truncate">${esc(userName(t.authorId))} ・ ${Number(t.postCount) || 0}件 ・ ${esc(relTime(t.lastAt))}</div>
+            </div>
+            ${unread ? `<span class="shrink-0 w-2.5 h-2.5 rounded-full bg-rose-500" title="新しい書き込み"></span>` : ""}
+          </button>`;
+      }).join("");
+    }
+
+    // スレッドを開く（右側。スマホでは全画面）
+    function openBoard(id) {
+      if (!state.me || !id) return;
+      if (state.activeRoomId) closeRoom();
+      closeGame(false);
+      if (board.openId !== id) {
+        closeBoardSubs();
+        if (board.openId) board.drafts[board.openId] = $("#board-input").value;
+        Object.assign(board, { openId: id, thread: board.threads.find((t) => t.id === id) || null, posts: [], postsLoaded: false, replyTo: null, rendered: false, stickBottom: false });
+        $("#board-input").value = board.drafts[id] || "";
+        $("#board-posts").innerHTML = `<div class="h-full grid place-items-center text-indigo-500">${spinner("w-8 h-8 border-[3px]")}</div>`;
+        board.unsubThread = onSnapshot(doc(db, "boards", id), (s) => {
+          if (board.openId !== id) return;
+          if (!s.exists()) {
+            if (s.metadata.fromCache) return; // サーバーの返事を待つ
+            if (board.deleting !== id) toast("このスレッドは削除されました");
+            exitRoom();
+            return;
+          }
+          board.thread = withId(s);
+          markBoardSeen(board.thread);
+          renderBoardHeader();
+          renderBoardPosts();
+          renderSidebar();
+        }, (e) => console.warn(e));
+        board.unsubPosts = onSnapshot(query(collection(db, "boards", id, "posts"), orderBy("no")), (s) => {
+          if (board.openId !== id) return;
+          board.posts = s.docs.map(withId);
+          board.postsLoaded = true;
+          renderBoardPosts();
+          renderBoardReplyBar();
+        }, (e) => {
+          console.warn(e);
+          if (board.openId === id) $("#board-posts").innerHTML = emptyList("alert", "書き込みを読み込めませんでした", esc(errMsg(e)));
+        });
+      }
+      $("#chat-empty").hidden = true;
+      $("#chat-room").hidden = true;
+      $("#game-pane").hidden = true;
+      $("#board-pane").hidden = false;
+      const app = $("#app");
+      if (app.dataset.view !== "chat") {
+        if (isMobile()) history.pushState({ chatter: "chat" }, ""); // スマホの「戻る」で一覧へ
+        app.dataset.view = "chat";
+      }
+      renderBoardHeader();
+      renderBoardReplyBar();
+      boardInputChanged();
+      renderSidebar();
+    }
+    function closeBoardSubs() {
+      board.unsubThread?.();
+      board.unsubPosts?.();
+      board.unsubThread = board.unsubPosts = null;
+    }
+    // スレッドの画面を閉じる。showEmpty：トーク・ゲームを開いていなければ、ようこそ画面に戻す
+    function closeBoardPane(showEmpty = true) {
+      if (!board.openId) return;
+      board.drafts[board.openId] = $("#board-input").value;
+      closeBoardSubs();
+      Object.assign(board, { openId: null, thread: null, posts: [], postsLoaded: false, replyTo: null, rendered: false });
+      $("#board-pane").hidden = true;
+      $("#board-posts").innerHTML = "";
+      if (showEmpty && !state.activeRoomId && !state.activeGameId) $("#chat-empty").hidden = false;
+      renderSidebar();
+    }
+
+    function renderBoardHeader() {
+      const t = board.thread;
+      $("#board-header-main").innerHTML = `
+        <div class="w-10 h-10 shrink-0 rounded-2xl bg-gradient-to-br ${gradientOf(board.openId || "")} text-white grid place-items-center shadow-sm">${icon("board", "w-5 h-5")}</div>
+        <div class="min-w-0">
+          <div class="font-semibold truncate text-slate-800">${t ? esc(t.title) : "読み込み中…"}</div>
+          <div class="text-xs text-slate-400 truncate">${t ? `掲示板 ・ ${Number(t.postCount) || 0}件の書き込み` : "掲示板"}</div>
+        </div>`;
+      $("#board-delete-btn").hidden = !t || !(t.authorId === state.me?.id || isBoardAdmin());
+      const full = (Number(t?.postCount) || 0) >= BOARD_POST_MAX;
+      $("#board-composer").hidden = full || isRestricted(state.me);
+    }
+
+    function boardTime(t) {
+      const d = toDate(t); if (!d) return "";
+      const now = new Date();
+      const date = sameDay(d, now) ? "今日" : sameDay(d, yesterday()) ? "昨日"
+        : d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+      return `${date} ${hhmm(d)}`;
+    }
+    // 本文：URL をリンクに、「>>番号」をその書き込みへのリンクにする
+    const BOARD_TEXT_RE = /(https?:\/\/[\w\-._~:/?#\[\]@!$&'()*+,;=%]+)|(?:>>|＞＞)([0-9]{1,4})/g;
+    function boardText(text) {
+      let html = "", pos = 0;
+      for (const m of String(text).matchAll(BOARD_TEXT_RE)) {
+        html += esc(text.slice(pos, m.index));
+        html += m[1]
+          ? `<a href="${esc(m[1])}" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2 text-indigo-600 break-all">${esc(m[1])}</a>`
+          : `<button type="button" data-action="board-jump" data-no="${Number(m[2])}" class="text-indigo-600 font-medium hover:underline">${esc(m[0])}</button>`;
+        pos = m.index + m[0].length;
+      }
+      return html + esc(text.slice(pos));
+    }
+    const boardSnippet = (p) => (!p ? "（見つかりません）" : p.deleted ? "この書き込みは削除されました" : String(p.text || "").replace(/\s+/g, " "));
+
+    function boardPostHtml(p, children) {
+      const me = state.me.id;
+      const name = userName(p.authorId);
+      const isOwner = p.authorId === board.thread?.authorId;
+      const canDel = !p.deleted && (p.authorId === me || isBoardAdmin());
+      const parent = p.replyTo ? board.posts.find((x) => x.no === p.replyTo) : null;
+      const quote = p.replyTo ? `
+        <button type="button" data-action="board-jump" data-no="${p.replyTo}" title="返信先の書き込みへ移動" class="mt-2 block w-full max-w-full text-left px-3 py-1.5 rounded-lg border-l-[3px] border-indigo-400 bg-slate-100 hover:bg-slate-200/70 text-[13px] leading-snug transition">
+          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${p.replyTo}${parent ? ` ${esc(userName(parent.authorId))}` : ""}</span>
+          <span class="block truncate text-slate-500">${esc(boardSnippet(parent))}</span>
+        </button>` : "";
+      const body = p.deleted
+        ? `<p class="mt-2 text-sm text-slate-400">この書き込みは削除されました</p>`
+        : `<div class="mt-2 text-[15px] leading-relaxed text-slate-800 whitespace-pre-wrap break-words select-text">${boardText(p.text)}</div>`;
+      const kids = children.length
+        ? `<span class="text-[11px] text-slate-400">返信</span>${children.map((n) => `<button type="button" data-action="board-jump" data-no="${n}" class="px-1.5 py-0.5 rounded-md text-xs font-medium text-indigo-600 hover:bg-indigo-50">&gt;&gt;${n}</button>`).join("")}`
+        : "";
+      const chip = "btn-chip py-1 px-2.5 text-xs";
+      return `
+        <article id="board-post-${p.no}" class="px-4 sm:px-6 py-3.5 border-b border-slate-100 transition-colors duration-700">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="shrink-0 text-xs font-bold tabular-nums ${p.no === 1 ? "text-amber-600" : "text-indigo-600"}">${p.no}</span>
+            ${avatar(p.authorId, name, "w-6 h-6 text-[10px]")}
+            <span class="font-semibold text-sm text-slate-800 truncate${nameCls(p.authorId)}">${esc(name)}</span>
+            ${isOwner ? `<span class="shrink-0 px-1.5 py-px rounded-md bg-amber-100 text-amber-700 text-[10px] font-semibold">スレ主</span>` : ""}
+            <span class="ml-auto shrink-0 text-[11px] text-slate-400 tabular-nums">${esc(boardTime(p.createdAt))}</span>
+          </div>
+          ${quote}${body}
+          <div class="mt-2 flex flex-wrap items-center gap-1">
+            ${p.deleted ? "" : `
+              <button type="button" data-action="board-reply" data-no="${p.no}" class="${chip} bg-slate-100 text-slate-600 hover:bg-slate-200">${icon("reply", "w-3.5 h-3.5")}返信</button>
+              <button type="button" data-action="board-copy" data-no="${p.no}" class="${chip} bg-slate-100 text-slate-600 hover:bg-slate-200">${icon("copy", "w-3.5 h-3.5")}コピー</button>`}
+            ${canDel ? `<button type="button" data-action="board-delete-post" data-no="${p.no}" class="${chip} bg-rose-50 text-rose-600 hover:bg-rose-100">${icon("trash", "w-3.5 h-3.5")}削除</button>` : ""}
+            <span class="ml-auto flex flex-wrap items-center justify-end gap-0.5">${kids}</span>
+          </div>
+        </article>`;
+    }
+
+    function renderBoardPosts() {
+      const box = $("#board-posts");
+      if (!board.openId || !board.postsLoaded) return;
+      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+      const prevTop = box.scrollTop;
+      const children = new Map();
+      for (const p of board.posts) {
+        if (!p.replyTo || p.deleted) continue;
+        if (!children.has(p.replyTo)) children.set(p.replyTo, []);
+        children.get(p.replyTo).push(p.no);
+      }
+      const t = board.thread;
+      const full = (Number(t?.postCount) || 0) >= BOARD_POST_MAX;
+      box.innerHTML = `
+        <div class="max-w-3xl mx-auto">
+          <div class="px-4 sm:px-6 pt-5 pb-3 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 break-words">${esc(t?.title || "")}</h2>
+            <p class="text-xs text-slate-400 mt-0.5">${t ? `${esc(userName(t.authorId))} が ${esc(boardTime(t.createdAt))} に作成` : ""}</p>
+          </div>
+          ${board.posts.map((p) => boardPostHtml(p, children.get(p.no) || [])).join("")}
+          ${full ? `<p class="px-4 py-5 text-center text-sm text-slate-500">書き込みが ${BOARD_POST_MAX} 件に達したため、このスレッドにはもう書き込めません。</p>` : ""}
+          <div class="h-6"></div>
+        </div>`;
+      if (board.stickBottom || (board.rendered && nearBottom)) box.scrollTop = box.scrollHeight;
+      else box.scrollTop = board.rendered ? prevTop : 0;
+      board.stickBottom = false;
+      board.rendered = true;
+    }
+
+    function boardJump(no) {
+      const el = document.getElementById(`board-post-${no}`);
+      if (!el) { toast(`>>${no} の書き込みはありません`); return; }
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.classList.add("board-flash");
+      setTimeout(() => el.classList.remove("board-flash"), 1500);
+    }
+
+    function renderBoardReplyBar() {
+      const bar = $("#board-reply-bar");
+      if (!board.replyTo) { bar.hidden = true; bar.innerHTML = ""; return; }
+      const p = board.posts.find((x) => x.no === board.replyTo);
+      bar.hidden = false;
+      bar.innerHTML = `
+        <div class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-100 border-l-[3px] border-indigo-400 text-[13px] leading-snug">
+          <span class="block font-semibold text-indigo-600 truncate">&gt;&gt;${board.replyTo}${p ? ` ${esc(userName(p.authorId))}` : ""} に返信</span>
+          <span class="block truncate text-slate-500">${esc(boardSnippet(p))}</span>
+        </div>
+        <button type="button" data-action="board-cancel-reply" class="icon-btn w-9 h-9 shrink-0" aria-label="返信をやめる">${icon("x", "w-4 h-4")}</button>`;
+    }
+    function startBoardReply(no) {
+      const p = board.posts.find((x) => x.no === no);
+      if (!p || p.deleted) return;
+      board.replyTo = no;
+      renderBoardReplyBar();
+      $("#board-input").focus();
+    }
+
+    function boardInputChanged() {
+      const input = $("#board-input");
+      input.style.height = "auto";
+      input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+      $("#board-count").textContent = `${input.value.length} / ${BOARD_TEXT_MAX}`;
+      if (board.openId) board.drafts[board.openId] = input.value;
+      updateBoardSendBtn();
+    }
+    function updateBoardSendBtn() {
+      $("#board-send-btn").disabled = board.sending || !$("#board-input").value.trim();
+    }
+
+    // 書き込む：番号を決めるため、スレッドの postCount を読んで 1 増やすのと同じトランザクションで書き込みを作る
+    async function boardSend() {
+      const id = board.openId;
+      const input = $("#board-input");
+      const text = input.value.trim();
+      if (!id || !text || board.sending || isRestricted(state.me)) return;
+      if (text.length > BOARD_TEXT_MAX) { toast(`書き込みは ${BOARD_TEXT_MAX} 文字までです`, "error"); return; }
+      const replyTo = board.replyTo;
+      board.sending = true;
+      updateBoardSendBtn();
+      try {
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, "boards", id);
+          const s = await tx.get(ref);
+          if (!s.exists()) throw Object.assign(new Error("このスレッドは削除されました"), { code: "board/deleted" });
+          const n = (Number(s.data().postCount) || 0) + 1;
+          if (n > BOARD_POST_MAX) throw Object.assign(new Error(`書き込みが ${BOARD_POST_MAX} 件に達したため、このスレッドにはもう書き込めません`), { code: "board/full" });
+          tx.update(ref, { postCount: n, lastAt: serverTimestamp(), lastBy: state.me.id });
+          tx.set(doc(db, "boards", id, "posts", String(n)), {
+            no: n, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: replyTo && replyTo < n ? replyTo : null,
+          });
+        });
+        if (board.openId === id) {
+          input.value = "";
+          board.replyTo = null;
+          renderBoardReplyBar();
+          boardInputChanged();
+          board.stickBottom = true;
+          renderBoardPosts();
+        } else {
+          board.drafts[id] = "";
+        }
+      } catch (e) {
+        console.error(e);
+        toast(e.code?.startsWith("board/") ? e.message : errMsg(e), "error");
+      } finally {
+        board.sending = false;
+        updateBoardSendBtn();
+      }
+    }
+
+    function openCreateBoard() {
+      if (isRestricted(state.me)) return;
+      openModal(`
+        ${modalHead("スレッドを立てる", "掲示板はログインしているすべてのユーザーが読めます")}
+        <form id="form-board-create" class="px-6 pb-6 space-y-4">
+          <div>
+            <label class="label" for="bc-title">タイトル</label>
+            <input id="bc-title" name="title" class="input" maxlength="${BOARD_TITLE_MAX}" required autofocus placeholder="例: 数学の小テストの答え" />
+          </div>
+          <div>
+            <label class="label" for="bc-text">本文（1番目の書き込み）</label>
+            <textarea id="bc-text" name="text" rows="6" class="input resize-y leading-relaxed" maxlength="${BOARD_TEXT_MAX}" required placeholder="例: 問1 は 3、問2 は x = 5"></textarea>
+          </div>
+          <p class="form-error" hidden></p>
+          <button type="submit" class="btn-primary w-full">${icon("plus", "w-5 h-5")}立てる</button>
+        </form>`);
+    }
+    async function createBoard(title, text) {
+      title = String(title ?? "").trim();
+      text = String(text ?? "").trim();
+      if (!title) throw new Error("タイトルを入力してください");
+      if (title.length > BOARD_TITLE_MAX) throw new Error(`タイトルは ${BOARD_TITLE_MAX} 文字までです`);
+      if (!text) throw new Error("本文を入力してください");
+      if (text.length > BOARD_TEXT_MAX) throw new Error(`本文は ${BOARD_TEXT_MAX} 文字までです`);
+      const ref = doc(collection(db, "boards"));
+      const b = writeBatch(db);
+      b.set(ref, { title, authorId: state.me.id, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastBy: state.me.id, postCount: 1 });
+      b.set(doc(db, "boards", ref.id, "posts", "1"), { no: 1, authorId: state.me.id, text, createdAt: serverTimestamp(), replyTo: null });
+      await b.commit();
+      closeModal();
+      toast("スレッドを立てました");
+      if (state.tab !== "board") setTab("board");
+      openBoard(ref.id);
+    }
+
+    async function deleteBoardPost(no) {
+      const id = board.openId;
+      const p = board.posts.find((x) => x.no === no);
+      if (!id || !p || p.deleted) return;
+      const ok = await confirmDialog({ title: "書き込みを削除", message: `&gt;&gt;${no} の書き込みを削除しますか？<br>番号は残り、「削除されました」と表示されます。`, ok: "削除する", danger: true });
+      if (!ok) return;
+      try {
+        await updateDoc(doc(db, "boards", id, "posts", String(no)), { text: "", deleted: true });
+        if (board.replyTo === no) { board.replyTo = null; renderBoardReplyBar(); }
+        toast("書き込みを削除しました");
+      } catch (e) {
+        console.error(e);
+        toast(errMsg(e), "error");
+      }
+    }
+    async function deleteBoardThread() {
+      const t = board.thread;
+      if (!t || !(t.authorId === state.me?.id || isBoardAdmin())) return;
+      const ok = await confirmDialog({ title: "スレッドを削除", message: `「${esc(t.title)}」と、すべての書き込み（${Number(t.postCount) || 0}件）を削除します。元に戻せません。`, ok: "削除する", danger: true });
+      if (!ok) return;
+      board.deleting = t.id;
+      try {
+        // 書き込みを先に消してから、スレッドを消す（ルールは、スレッドが残っている間に立てた人・管理者かを確かめる）
+        const snap = await getDocs(collection(db, "boards", t.id, "posts"));
+        for (let i = 0; i < snap.docs.length; i += 400) {
+          const b = writeBatch(db);
+          snap.docs.slice(i, i + 400).forEach((d) => b.delete(d.ref));
+          await b.commit();
+        }
+        await deleteDoc(doc(db, "boards", t.id));
+        toast("スレッドを削除しました");
+        if (board.openId === t.id) exitRoom();
+      } catch (e) {
+        console.error(e);
+        toast(errMsg(e), "error");
+      } finally {
+        board.deleting = null;
+      }
     }
 
     function setTab(tab) {
@@ -22146,6 +22595,7 @@ draw();
       // 借金の返済期限を過ぎている間は、返済用のゲーム（DEBT_GAMES）しか遊べない
       if (loanOverdue() && !isDebtGame(id)) { toast("🏦 借金の返済期限を過ぎています。返し終えるまで、借金の欄にある返済用のゲームしか遊べません", "error"); return; }
       if (state.activeRoomId) closeRoom();
+      closeBoardPane(false);
       if (state.activeGameId === WW_ID) wwPaneClosed();
       if (state.activeGameId !== id) {
         if (state.activeGameId) pauseGame(state.activeGameId);
@@ -23389,6 +23839,7 @@ draw();
     function openRoom(roomId, fallback = null) {
       if (isRestricted(state.me)) return;
       closeGame(false);
+      closeBoardPane(false);
       if (state.activeRoomId !== roomId) {
         state.unsub.messages?.();
         state.activeRoomId = roomId;
@@ -23605,6 +24056,7 @@ draw();
       closeStickerBox();
       closeStickerSuggest();
       closeGame(false);
+      closeBoardPane(false);
       $("#chat-room").hidden = true;
       $("#chat-empty").hidden = false;
       $("#app").dataset.view = "list";
@@ -29736,6 +30188,7 @@ draw();
     function openWerewolf() {
       if (!state.me || isRestricted(state.me)) return;
       if (state.activeRoomId) closeRoom();
+      closeBoardPane(false);
       if (state.activeGameId && state.activeGameId !== WW_ID) pauseGame(state.activeGameId);
       state.activeGameId = WW_ID;
       $("#game-frame-wrap").hidden = true;
@@ -30179,6 +30632,15 @@ draw();
     // ============================================================
     const actions = {
       "tab": (el) => setTab(el.dataset.tab),
+      "open-board": (el) => openBoard(el.dataset.id),
+      "create-board": () => openCreateBoard(),
+      "close-board": () => exitRoom(),
+      "board-jump": (el) => boardJump(Number(el.dataset.no)),
+      "board-reply": (el) => startBoardReply(Number(el.dataset.no)),
+      "board-cancel-reply": () => { board.replyTo = null; renderBoardReplyBar(); },
+      "board-copy": (el) => { const p = board.posts.find((x) => x.no === Number(el.dataset.no)); if (p && !p.deleted) copyText(p.text, "書き込みをコピーしました"); },
+      "board-delete-post": (el) => deleteBoardPost(Number(el.dataset.no)),
+      "board-delete-thread": () => deleteBoardThread(),
       "open-game": (el) => openGame(el.dataset.id),
       "ww-create": () => openWwCreate(),
       "ww-rules": () => openWwRules(),
@@ -30408,6 +30870,7 @@ draw();
       "form-profile": (fd) => updateName(fd.get("name")),
       "form-bio": (fd) => updateBio(fd.get("bio")),
       "form-create-group": (fd) => createGroup(fd.get("name"), fd.getAll("members")),
+      "form-board-create": (fd) => createBoard(fd.get("title"), fd.get("text")),
       "form-ww-create": (fd) => wwCreate(fd),
       "form-ww-settings": (fd) => wwSaveSettings(fd),
       "form-ww-pass": (fd) => wwJoinWith(String(fd.get("gid") || ""), String(fd.get("pass") || "").trim()),
@@ -30755,6 +31218,14 @@ draw();
         send();
       });
       $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+      // 掲示板の書き込み欄：Enter は改行、Ctrl（Mac は ⌘）+ Enter で書き込む
+      $("#board-composer").addEventListener("submit", (e) => { e.preventDefault(); boardSend(); });
+      $("#board-input").addEventListener("input", boardInputChanged);
+      $("#board-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); boardSend(); }
+      });
+      $("#board-send-btn").addEventListener("mousedown", (e) => e.preventDefault());
+      if (!isPC()) document.querySelectorAll(".board-pc-hint").forEach((el) => { el.hidden = true; });
       $("#send-btn").addEventListener("mousedown", (e) => e.preventDefault()); // 送信時にキーボードを閉じない
 
       // メッセージ一覧を最下部までスクロールしたら「新着」ボタンを消す。最上部近くまでスクロールしたら古いメッセージを読み込む
