@@ -15920,6 +15920,29 @@ draw();
   .close-btn { width: 100%; height: 42px; border-radius: 12px; font-weight: 800; background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; }
   @media (max-height: 640px) { .hint { display: none; } }
   @media (prefers-reduced-motion: reduce) { .card-inner { transition-duration: 0.1s; } }
+  /* ---------- 遊び方の切り替え（ビデオポーカー / ディーラー対戦） ---------- */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.35); }
+  .mode-btn { height: 30px; border-radius: 9px; font-size: 12px; font-weight: 800; color: rgba(255, 255, 255, 0.6); }
+  .mode-btn.on { background: linear-gradient(180deg, #fcd34d, #f59e0b); color: #2a1700; }
+  .mode-btn:disabled:not(.on) { opacity: 0.4; }
+  html:not(.dark) .modes { background: rgba(255, 255, 255, 0.7); }
+  html:not(.dark) .mode-btn:not(.on) { color: #475569; }
+  /* ---------- 仮想ディーラー ---------- */
+  .dealer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: rgba(0, 0, 0, 0.3); }
+  .dealer[hidden] { display: none; }
+  .dealer-top { display: flex; align-items: center; gap: 10px; }
+  .dealer-face { width: 42px; height: 42px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 25px; background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 70%, #b45309); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4); }
+  .bubble { position: relative; flex: 1; min-height: 2.9em; display: flex; align-items: center; padding: 5px 10px; border-radius: 12px; background: #fef3c7; color: #2a1700; font-size: 12px; font-weight: 800; line-height: 1.35; }
+  .bubble::before { content: ""; position: absolute; left: -6px; top: 50%; margin-top: -6px; border: 6px solid transparent; border-left: 0; border-right-color: #fef3c7; }
+  .dealer-hand { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; padding: 0 10%; }
+  .dealer-hand .card { width: min(100%, calc(10vh * 5 / 7)); justify-self: center; }
+  .dealer-rank { text-align: center; font-size: 11px; font-weight: 800; color: #fde68a; min-height: 1.3em; }
+  .btn.fold { grid-column: span 2; background: linear-gradient(180deg, #64748b, #334155); border: 1px solid rgba(255, 255, 255, 0.15); box-shadow: 0 4px 0 #0f172a; }
+  .btn.fold[hidden] { display: none; }
+  .btn small { display: block; font-size: 10px; font-weight: 700; opacity: 0.85; }
+  html:not(.dark) .dealer { background: rgba(255, 255, 255, 0.6); }
+  html:not(.dark) .dealer-rank { color: #92400e; }
+  html:not(.dark) .btn.fold { background: linear-gradient(180deg, #ffffff, #e2e8f0); color: #334155; border-color: rgba(15, 23, 42, 0.15); box-shadow: 0 4px 0 #cbd5e1; }
   /* 画面が低いときは上下を切らずにスクロールできるように（高さに余裕があれば今までどおり真ん中） */
   html { overflow: hidden; }
   body { overflow-x: hidden; overflow-y: auto; align-items: flex-start; }
@@ -15981,7 +16004,13 @@ draw();
   </header>
 
   <main class="table">
+    <div class="modes" id="modes"><button class="mode-btn" type="button" data-mode="video">ビデオポーカー</button><button class="mode-btn" type="button" data-mode="dealer">ディーラー対戦</button></div>
     <table class="paytable" id="paytable"></table>
+    <div class="dealer" id="dealer" hidden>
+      <div class="dealer-top"><div class="dealer-face" aria-hidden="true">🤵</div><div class="bubble" id="dealerSay"></div></div>
+      <div class="dealer-hand" id="dealerHand"></div>
+      <div class="dealer-rank" id="dealerRank"></div>
+    </div>
     <div class="msg-line" id="msg"></div>
     <div class="hand" id="hand"></div>
     <div class="counters">
@@ -15992,6 +16021,7 @@ draw();
     <div class="actions">
       <button class="btn sub" id="betOneBtn" type="button">BET ONE<span class="key">B</span></button>
       <button class="btn sub" id="maxBtn" type="button">MAX BET<span class="key">M</span></button>
+      <button class="btn fold" id="foldBtn" type="button" hidden>FOLD<small>降りる</small><span class="key">F</span></button>
       <button class="btn main" id="dealBtn" type="button">DEAL<span class="key">Space</span></button>
     </div>
   </main>
@@ -16000,12 +16030,20 @@ draw();
     <button class="medal-btn lend" id="lendBtn" type="button"><span class="ico">🎰</span><span><b>メダルを借りる</b><small id="lendNote">50枚 / 500コイン</small></span></button>
     <button class="medal-btn" id="cashBtn" type="button"><span class="ico">💰</span><span><b>精算する</b><small id="cashNote">コインに戻す</small></span></button>
   </footer>
-  <p class="hint">1〜5：カードをホールド　｜　Space：DEAL / DRAW　｜　B：BET ONE　｜　M：MAX BET</p>
+  <p class="hint">1〜5：ホールド　｜　Space：DEAL / DRAW・勝負　｜　F：FOLD　｜　B：BET ONE　｜　M：MAX BET</p>
 </div>
 
 <div class="modal" id="helpModal" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
-    <h2 id="helpTitle">遊び方（ジャックス・オア・ベター）</h2>
+    <h2>ディーラー対戦</h2>
+    <ul class="notes">
+      <li>ANTE（10〜50枚）を決めて DEAL。あなたとディーラーに5枚ずつ配られます。ディーラーのカードは1枚だけ表向きです。</li>
+      <li>手札を見て、勝てそうになければ FOLD で降りられます（負けは ANTE だけ）。</li>
+      <li>勝負するときは残すカードを HOLD して「勝負」。ANTE と同じ枚数を追加で賭けて、残りを引き直します。</li>
+      <li>ディーラーも決まったやり方で引き直し、役の強さで勝負します。勝つと賭けた枚数の2倍から場代5%を引いた枚数、引き分けは賭けた枚数が戻ります。</li>
+      <li>役の強さ：ストレートフラッシュ＞フォーカード＞フルハウス＞フラッシュ＞ストレート＞スリーカード＞ツーペア＞ワンペア＞ブタ。同じ役なら数字の大きいほうが勝ち（A が一番強い）。</li>
+    </ul>
+    <h2 id="helpTitle">ビデオポーカー（ジャックス・オア・ベター）</h2>
     <ul class="notes">
       <li>BET（1〜5枚）を決めて DEAL。5枚のカードが配られます。</li>
       <li>残したいカードをタップ（またはキー 1〜5）して HOLD。DRAW で残りを引き直し、できた役で払い出しが決まります。</li>
@@ -16047,6 +16085,23 @@ draw();
   let bet = 1, win = 0, phase = 'idle'; // idle | hold | anim
   let deck = [], hand = [], held = [false, false, false, false, false], lastHand = null;
   let ready = !embedded, casinoOn = true, busy = false, known = 0;
+  // 遊び方：video（ビデオポーカー）/ dealer（ディーラー対戦。ANTE＝BET×10枚、勝負で同じ枚数を追加）
+  const MODE_KEY = 'chatter-poker-mode';
+  let mode = 'video';
+  try { if (localStorage.getItem(MODE_KEY) === 'dealer') mode = 'dealer'; } catch (e) {}
+  let dHand = [], dealerOut = false; // ディーラーの手札・テーブルに配られているか
+  const ante = () => (mode === 'dealer' ? bet * 10 : bet);
+  const needFor = (b) => (mode === 'dealer' ? b * 20 : b); // DEAL に必要な枚数（ディーラー対戦は勝負の分まで）
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const SAY = {
+    idle: ['いらっしゃいませ。ANTE を決めて DEAL をどうぞ', 'さあ、勝負しましょう', '次のゲームはいかがですか？'],
+    deal: ['勝負しますか？ それとも降りますか？', 'いい手は来ましたか？', 'さあ、どうしますか？'],
+    fold: ['おや、降りますか。賢い判断かもしれませんね', 'またの勝負をお待ちしています', '慎重ですね。次こそは'],
+    win: ['お見事です！', '参りました…', 'いい勝負でした！'],
+    lose: ['今回は私の勝ちですね', 'ふふ、ありがとうございます', '惜しかったですね'],
+    tie: ['引き分けですね。賭けた分はお返しします', '互角でしたね'],
+  };
+  const sayD = (t) => { $('dealerSay').textContent = t; };
   const send = (type, extra = {}) => { try { parent.postMessage(Object.assign({ source: 'chatter-game', type }, extra), '*'); } catch (e) {} };
   // 実績（Chatter の中で遊んでいるときだけアプリに送る。同じものは開いている間に1回だけ）
   const achSent = new Set();
@@ -16087,6 +16142,53 @@ draw();
     return { hand: HANDS.find((h) => h.id === id) || null, used };
   }
 
+  // ---------- ディーラー対戦：役の強さ比べ ----------
+  // [役の段階(0 ブタ〜8 ストレートフラッシュ), 比べる数字…]
+  function score(cards) {
+    const rs = cards.map((c) => c.r).sort((a, b) => b - a);
+    const flush = cards.every((c) => c.s === cards[0].s);
+    const cnt = {};
+    rs.forEach((r) => (cnt[r] = (cnt[r] || 0) + 1));
+    const g = Object.entries(cnt).map(([r, n]) => ({ r: +r, n })).sort((a, b) => b.n - a.n || b.r - a.r);
+    let st = false, hi = rs[0];
+    if (g.length === 5) { if (rs[0] - rs[4] === 4) st = true; else if (rs.join() === '12,3,2,1,0') { st = true; hi = 3; } }
+    const k = g.map((x) => x.r);
+    if (st && flush) return [8, hi];
+    if (g[0].n === 4) return [7, ...k];
+    if (g[0].n === 3 && g[1].n === 2) return [6, ...k];
+    if (flush) return [5, ...rs];
+    if (st) return [4, hi];
+    if (g[0].n === 3) return [3, ...k];
+    if (g[0].n === 2 && g[1].n === 2) return [2, ...k];
+    if (g[0].n === 2) return [1, ...k];
+    return [0, ...rs];
+  }
+  const cmpScore = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? -1) - (b[i] ?? -1); if (d) return d; } return 0; };
+  const CAT_NAMES = ['ブタ', 'ワンペア', 'ツーペア', 'スリーカード', 'ストレート', 'フラッシュ', 'フルハウス', 'フォーカード', 'ストレートフラッシュ'];
+  function scoreName(s) {
+    if (s[0] === 8 && s[1] === 12) return 'ロイヤルストレートフラッシュ';
+    if (s[0] === 0) return `ブタ（${RANKS[s[1]]}ハイ）`;
+    if (s[0] === 1) return `${RANKS[s[1]]}のワンペア`;
+    return CAT_NAMES[s[0]];
+  }
+  // ディーラーの引き直し方（いつも同じ）：役があれば残す → 4枚そろったフラッシュ・ストレートの形を残す → 一番大きい1枚を残す
+  function dealerKeep(c) {
+    const s = score(c);
+    if (s[0] >= 4) return [0, 1, 2, 3, 4];
+    const cnt = {};
+    c.forEach((x) => (cnt[x.r] = (cnt[x.r] || 0) + 1));
+    if (s[0] >= 1) return c.map((x, i) => (cnt[x.r] >= 2 ? i : -1)).filter((i) => i >= 0);
+    for (let su = 0; su < 4; su++) { const ix = c.map((x, i) => (x.s === su ? i : -1)).filter((i) => i >= 0); if (ix.length === 4) return ix; }
+    for (let i = 0; i < 5; i++) {
+      const rest = [0, 1, 2, 3, 4].filter((j) => j !== i);
+      const hiA = rest.map((j) => c[j].r).sort((a, b) => a - b), loA = hiA.map((r) => (r === 12 ? -1 : r)).sort((a, b) => a - b);
+      if (hiA[3] - hiA[0] <= 4 || loA[3] - loA[0] <= 4) return rest;
+    }
+    let top = 0;
+    c.forEach((x, i) => { if (x.r > c[top].r) top = i; });
+    return [top];
+  }
+
   function setMsg(t, cls) { $('msg').textContent = t; $('msg').className = 'msg-line' + (cls ? ' ' + cls : ''); }
 
   $('hand').innerHTML = [0, 1, 2, 3, 4].map((i) => `
@@ -16094,11 +16196,14 @@ draw();
       <div class="card down" data-i="${i}"><div class="card-inner"><div class="side front"></div><div class="side back"></div></div></div>
       <span class="hold-tag" data-i="${i}">HOLD</span>
     </div>`).join('');
-  const cardEls = [...document.querySelectorAll('.card')];
+  const cardEls = [...$('hand').querySelectorAll('.card')];
   const tagEls = [...document.querySelectorAll('.hold-tag')];
+  $('dealerHand').innerHTML = [0, 1, 2, 3, 4].map(() => '<div class="card down"><div class="card-inner"><div class="side front"></div><div class="side back"></div></div></div>').join('');
+  const dEls = [...$('dealerHand').querySelectorAll('.card')];
 
-  function paint(i, down) {
-    const el = cardEls[i], c = hand[i];
+  function paint(i, down) { paintCard(cardEls[i], hand[i], down); }
+  function paintD(i, down) { paintCard(dEls[i], dHand[i], down); }
+  function paintCard(el, c, down) {
     el.classList.toggle('down', down || !c);
     if (!c) return;
     const front = el.querySelector('.front');
@@ -16113,14 +16218,21 @@ draw();
   function update() {
     $('walletVal').textContent = fmt(coins);
     $('creditVal').textContent = fmt(credit);
-    $('betVal').textContent = bet;
+    const vs = mode === 'dealer';
+    $('betVal').textContent = ante();
+    $('betVal').previousElementSibling.textContent = vs ? 'ANTE' : 'BET';
     $('winVal').textContent = fmt(win);
     const idle = phase === 'idle', canPlay = ready && !busy && casinoOn;
+    document.querySelectorAll('.mode-btn').forEach((b) => { b.classList.toggle('on', b.dataset.mode === mode); b.disabled = !idle || busy; });
+    $('paytable').hidden = vs; $('dealer').hidden = !vs;
+    const folding = vs && phase === 'hold';
+    $('betOneBtn').hidden = folding; $('maxBtn').hidden = folding; $('foldBtn').hidden = !folding;
     $('betOneBtn').disabled = !idle || !canPlay;
-    $('maxBtn').disabled = !idle || !canPlay || credit < 1;
+    $('maxBtn').disabled = !idle || !canPlay || credit < needFor(1);
     const db = $('dealBtn');
-    if (phase === 'hold') { db.className = 'btn main draw'; db.innerHTML = 'DRAW<span class="key">Space</span>'; db.disabled = false; }
-    else { db.className = 'btn main'; db.innerHTML = 'DEAL<span class="key">Space</span>'; db.disabled = phase !== 'idle' || !canPlay || credit < bet; }
+    if (phase === 'hold' && vs) { db.className = 'btn main draw'; db.innerHTML = `勝負<small>+${fmt(ante())}枚で引き直す</small><span class="key">Space</span>`; db.disabled = false; }
+    else if (phase === 'hold') { db.className = 'btn main draw'; db.innerHTML = 'DRAW<span class="key">Space</span>'; db.disabled = false; }
+    else { db.className = 'btn main'; db.innerHTML = 'DEAL<span class="key">Space</span>'; db.disabled = phase !== 'idle' || !canPlay || credit < needFor(bet); }
     cardEls.forEach((el, i) => { el.classList.toggle('held', phase === 'hold' && held[i]); el.classList.toggle('clickable', phase === 'hold'); });
     tagEls.forEach((t, i) => t.classList.toggle('on', phase === 'hold' && held[i]));
     $('lendBtn').disabled = !idle || !ready || busy || !casinoOn || coins < CONFIG.lendMedals * CONFIG.coinPerMedal;
@@ -16137,12 +16249,29 @@ draw();
   }
 
   function betOne() { if (phase !== 'idle') return; bet = bet >= 5 ? 1 : bet + 1; sfx.bet(); update(); }
-  function maxBet() { if (phase !== 'idle') return; bet = Math.max(1, Math.min(5, credit)); sfx.bet(); update(); deal(); }
+  function maxBet() { if (phase !== 'idle') return; bet = Math.max(1, Math.min(5, Math.floor(credit / needFor(1)))); sfx.bet(); update(); deal(); }
+
+  function setMode(m) {
+    if (phase !== 'idle' || busy || m === mode) return;
+    mode = m;
+    try { localStorage.setItem(MODE_KEY, m); } catch (e) {}
+    win = 0; lastHand = null;
+    cardEls.forEach((el) => el.classList.remove('win'));
+    resetDealer();
+    setMsg(m === 'dealer' ? 'ディーラー対戦：ANTE を決めて DEAL' : 'ビデオポーカー：BET を決めて DEAL');
+    sfx.bet(); update();
+  }
+  function resetDealer() { dealerOut = false; dHand = []; dEls.forEach((el) => el.classList.remove('win')); dEls.forEach((_, i) => paintD(i, true)); $('dealerRank').textContent = ''; sayD(pick(SAY.idle)); }
 
   function deal() {
     if (phase !== 'idle' || !ready || busy || !casinoOn) return;
-    if (credit < bet) { setMsg(credit >= 1 ? `メダルが足りません（手元 ${fmt(credit)}枚）。賭ける枚数を下げるか、メダルを借りてください` : 'メダルがありません。「メダルを借りる」から', 'warn'); return; }
-    credit -= bet; report();
+    const need = needFor(bet);
+    if (credit < need) {
+      if (mode === 'dealer') setMsg(credit >= needFor(1) ? `メダルが足りません（ANTE ${fmt(ante())}枚 なら、勝負の分とあわせて ${fmt(need)}枚 いります）` : `ディーラー対戦には ${fmt(needFor(1))}枚 以上いります。「メダルを借りる」から`, 'warn');
+      else setMsg(credit >= 1 ? `メダルが足りません（手元 ${fmt(credit)}枚）。賭ける枚数を下げるか、メダルを借りてください` : 'メダルがありません。「メダルを借りる」から', 'warn');
+      return;
+    }
+    credit -= ante(); report();
     win = 0; lastHand = null;
     shuffle();
     hand = deck.splice(0, 5);
@@ -16150,14 +16279,39 @@ draw();
     cardEls.forEach((el) => el.classList.remove('win'));
     phase = 'anim';
     cardEls.forEach((el) => el.classList.add('down'));
+    const vs = mode === 'dealer';
+    if (vs) {
+      dHand = deck.splice(0, 5); dealerOut = true;
+      dEls.forEach((el) => { el.classList.remove('win'); el.classList.add('down'); });
+      $('dealerRank').textContent = ''; sayD('カードをお配りします');
+    }
     update();
     hand.forEach((_, i) => setTimeout(() => { paint(i, true); requestAnimationFrame(() => paint(i, false)); sfx.card(); }, 120 + i * 90));
+    // ディーラーの5枚（1枚目だけ表向き）
+    if (vs) dHand.forEach((_, i) => setTimeout(() => { paintD(i, true); if (i === 0) requestAnimationFrame(() => paintD(0, false)); sfx.card(); }, 165 + i * 90));
     setTimeout(() => {
       phase = 'hold';
-      const ev = evaluate(hand);
-      setMsg(ev.hand ? `${ev.hand.name}！ 残すカードを選んで DRAW` : '残すカードを選んで DRAW');
+      if (vs) {
+        setMsg(`${scoreName(score(hand))}。残すカードを選んで「勝負」か、FOLD で降りる`);
+        sayD(pick(SAY.deal));
+      } else {
+        const ev = evaluate(hand);
+        setMsg(ev.hand ? `${ev.hand.name}！ 残すカードを選んで DRAW` : '残すカードを選んで DRAW');
+      }
       update();
     }, 120 + 5 * 90 + 200);
+  }
+
+  // ディーラー対戦：降りる（ANTE はもう払っているので、そのまま負け）
+  function fold() {
+    if (phase !== 'hold' || mode !== 'dealer') return;
+    phase = 'anim'; win = 0;
+    sayD(pick(SAY.fold));
+    setMsg(`降りました（-${fmt(ante())}枚）`, 'warn');
+    sfx.hold();
+    update();
+    dHand.forEach((_, i) => setTimeout(() => { paintD(i, false); sfx.card(); }, 200 + i * 80));
+    setTimeout(() => { $('dealerRank').textContent = `ディーラーの手：${scoreName(score(dHand))}`; phase = 'idle'; update(); }, 200 + 5 * 80 + 250);
   }
 
   function toggleHold(i) {
@@ -16169,12 +16323,61 @@ draw();
 
   function draw() {
     if (phase !== 'hold') return;
+    const vs = mode === 'dealer';
+    if (vs) { credit -= ante(); report(); sayD('受けて立ちましょう'); }
     phase = 'anim';
     update();
     const swap = [0, 1, 2, 3, 4].filter((i) => !held[i]);
     swap.forEach((i) => { hand[i] = deck.shift(); cardEls[i].classList.add('down'); });
     swap.forEach((i, k) => setTimeout(() => { paint(i, true); requestAnimationFrame(() => paint(i, false)); sfx.card(); }, 260 + k * 90));
-    setTimeout(settle, 260 + swap.length * 90 + 260);
+    const t1 = 260 + swap.length * 90 + 260;
+    if (!vs) { setTimeout(settle, t1); return; }
+    // ディーラーの番：決まったやり方で引き直す（裏向きのまま）→ 全部めくって勝負
+    const keep = dealerKeep(dHand);
+    const dSwap = [0, 1, 2, 3, 4].filter((i) => !keep.includes(i));
+    setTimeout(() => {
+      sayD(dSwap.length ? `では、私は ${dSwap.length}枚 交換します` : '私は交換しません');
+      dSwap.forEach((i) => { dHand[i] = deck.shift(); paintD(i, true); });
+    }, t1);
+    dSwap.forEach((i, k) => setTimeout(() => { dEls[i].style.transform = 'translateY(-8px)'; sfx.card(); setTimeout(() => { dEls[i].style.transform = ''; }, 140); }, t1 + 500 + k * 110));
+    const t2 = t1 + 500 + dSwap.length * 110 + 450;
+    setTimeout(() => { sayD('勝負！'); dHand.forEach((_, i) => setTimeout(() => { paintD(i, false); sfx.card(); }, i * 90)); }, t2);
+    setTimeout(settleDealer, t2 + 5 * 90 + 450);
+  }
+
+  // 役の実績（どちらの遊び方でも、最後にそろった手で）
+  function achieveHand(ev) {
+    if (!ev.hand) return;
+    const ach = { '2P': 'poker-2p', '3K': 'poker-3k', ST: 'poker-st', FL: 'poker-fl', FH: 'poker-fh', '4K': 'poker-4k', SF: 'poker-sf', RF: 'poker-rf' }[ev.hand.id];
+    if (ach) achieve(ach); if (ev.hand.id === 'RF' && bet === 5) achieve('poker-rf5');
+  }
+
+  function settleDealer() {
+    const ps = score(hand), ds = score(dHand), r = cmpScore(ps, ds), total = ante() * 2;
+    const pn = scoreName(ps), dn = scoreName(ds);
+    phase = 'idle';
+    achieveHand(evaluate(hand));
+    $('dealerRank').textContent = `ディーラーの手：${dn}`;
+    if (r > 0) {
+      const pay = total * 2 - total / 20; // 勝ち：賭けた分の2倍から場代5%
+      win = pay; credit += pay;
+      cardEls.forEach((el) => el.classList.add('win'));
+      setMsg(`勝ち！ ${pn} ＞ ${dn}　+${fmt(pay - total)}枚`, 'win');
+      sayD(pick(SAY.win));
+      sfx.win(ps[0] >= 4 ? 25 : 5);
+      burst(innerWidth / 2, innerHeight * 0.55, Math.min(110, 18 + ps[0] * 12));
+    } else if (r < 0) {
+      win = 0;
+      dEls.forEach((el) => el.classList.add('win'));
+      setMsg(`負け… ${pn} ＜ ${dn}　-${fmt(total)}枚`, 'warn');
+      sayD(pick(SAY.lose));
+    } else {
+      win = total; credit += total;
+      setMsg(`引き分け（${pn}）　賭けた ${fmt(total)}枚 が戻りました`);
+      sayD(pick(SAY.tie));
+    }
+    report();
+    update();
   }
 
   function settle() {
@@ -16184,8 +16387,7 @@ draw();
       win = payFor(ev.hand, bet);
       credit += win;
       lastHand = ev.hand.id;
-      const ach = { '2P': 'poker-2p', '3K': 'poker-3k', ST: 'poker-st', FL: 'poker-fl', FH: 'poker-fh', '4K': 'poker-4k', SF: 'poker-sf', RF: 'poker-rf' }[ev.hand.id];
-      if (ach) achieve(ach); if (ev.hand.id === 'RF' && bet === 5) achieve('poker-rf5');
+      achieveHand(ev);
       ev.used.forEach((i) => cardEls[i].classList.add('win'));
       setMsg(`${ev.hand.name}！ +${fmt(win)}枚`, 'win');
       sfx.win(ev.hand.pay);
@@ -16263,6 +16465,8 @@ draw();
   $('betOneBtn').addEventListener('click', betOne);
   $('maxBtn').addEventListener('click', maxBet);
   $('dealBtn').addEventListener('click', () => (phase === 'hold' ? draw() : deal()));
+  $('foldBtn').addEventListener('click', fold);
+  document.querySelectorAll('.mode-btn').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   $('lendBtn').addEventListener('click', openLend);
   // ---------- まとめて借りる（「メダルを借りる」を押すと枚数を選ぶ。数字キー 1〜5 でも選べる。Esc・外側で閉じる） ----------
   const LEND_CHOICES = [50, 100, 200, 500, 1000];
@@ -16326,6 +16530,7 @@ draw();
     else if (e.code === 'Space') { e.preventDefault(); if (phase === 'hold') draw(); else deal(); }
     else if (e.code === 'KeyB') { e.preventDefault(); betOne(); }
     else if (e.code === 'KeyM') { e.preventDefault(); maxBet(); }
+    else if (e.code === 'KeyF') { e.preventDefault(); fold(); }
   });
 
   window.addEventListener('message', (e) => {
@@ -16353,7 +16558,7 @@ draw();
   });
   window.addEventListener('resize', resizeFx);
 
-  resizeFx(); applyConfig();
+  resizeFx(); resetDealer(); applyConfig();
   setMsg(embedded ? '読み込み中…' : 'メダルを借りてスタート！');
 })();
 </script>
@@ -19679,7 +19884,7 @@ draw();
       { id: "highlow", name: "ハイアンドロー", emoji: "🃏", desc: "次のカードは大きい？ 小さい？", bg: "from-blue-500 to-indigo-600" },
       { id: "cointoss", name: "コイントス", emoji: "🪙", desc: "表か裏かを当てて倍々に", bg: "from-teal-400 to-emerald-600" },
       { id: "mines", name: "マインズ", emoji: "💎", desc: "💣を避けて💎を開けるほど高倍率", bg: "from-violet-500 to-purple-700" },
-      { id: "poker", name: "ポーカー", emoji: "♠️", desc: "役をそろえるビデオポーカー", bg: "from-red-500 to-rose-700" },
+      { id: "poker", name: "ポーカー", emoji: "♠️", desc: "ビデオポーカーとディーラー対戦", bg: "from-red-500 to-rose-700" },
       { id: "chinchiro", name: "チンチロ", emoji: "🎲", desc: "どんぶりに3つのサイコロ。専用コインで親と勝負", bg: "from-neutral-800 to-red-700" },
       { id: "numa", name: "沼パチンコ", emoji: "🌀", desc: "3段クルーンを越えて、沼の底の大金をつかみ取れ", bg: "from-neutral-900 to-amber-600" },
     ];
@@ -22244,6 +22449,7 @@ draw();
         { id: "hold5", label: "5枚目をホールド", keys: ["Digit5"] },
         { id: "betOne", label: "BET ONE", keys: ["KeyB"] },
         { id: "maxBet", label: "MAX BET", keys: ["KeyM"] },
+        { id: "fold", label: "FOLD（ディーラー対戦で降りる）", keys: ["KeyF"] },
       ],
       suika: [
         { id: "left", label: "左へ動かす", keys: ["ArrowLeft", "KeyA"] },
