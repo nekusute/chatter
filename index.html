@@ -20711,17 +20711,18 @@ draw();
     // カジノのメダル（wallet/main の slot = { medals, rate, day, spent, got, last }。firestore.rules の slotOk と合わせる）
     // メダルはカジノのゲームすべてで共通。ゲームは増減（delta）を知らせ、アプリはこのブラウザの枚数（slotLocal）を足し引きして記録する。
     // ゲームを開いたとき・再開したときは、そのゲームにいまの枚数を送る（ゲームはほかのゲームで増減した分を足す）
-    // medals：持っているメダル / rate：メダル1枚のコイン数（借りたときの設定。メダルが0になるまで変わらない）
+    // medals：持っているメダル / rate：最後に借りた・精算した・報酬を受け取ったときのメダル1枚のコイン数（記録用。借りる・精算はいつも admin/settings の slotRate で計算する）
     // day：日本時間の日付の通し番号 / spent・got：その日に借りた・精算したコイン / last：最後に精算したメダルの枚数
     // コインが動くのは「借りる」「精算」のときだけ。遊んでいる間のメダルの数は、少し待ってまとめて記録する
     // ============================================================
     const SLOT_LEND = 50, SLOT_MEDALS_MAX = 500000, SLOT_SYNC_MS = 4000;
-    const SLOT_RATES = [5, 10, 20, 50];
+    const SLOT_RATES = [5, 10, 20, 50, 100];
     const SLOT_CAPS = [0, 5000, 10000, 20000, 50000, 100000];
     const SLOT_RTP = ["約70%", "約95%", "約98%", "約100%", "約103%", "約106%", "約111%"];
     const slotDay = () => Math.floor((Date.now() + 9 * 3600000) / 86400000);
     const walletSlot = () => state.wallet?.slot || null;
-    const slotRate = () => { const s = walletSlot(); return s && s.medals > 0 ? s.rate : adminSettings.slotRate; };
+    // メダル1枚のコイン数は管理者の設定（admin/settings の slotRate）をすぐ使う。持っているメダルの値打ちも、設定を変えたときから変わる
+    const slotRate = () => adminSettings.slotRate;
     // いま持っているメダル（遊んでいる間はこのブラウザの枚数。まだ記録していない分も含む）
     let slotLocal = null;
     const slotMedals = () => slotLocal ?? (walletSlot()?.medals || 0);
@@ -20837,7 +20838,7 @@ draw();
               if (w.achPaid?.[a.id]) return "skip";
               const b = w.slot || { medals: 0, rate: 0, day: 0, spent: 0, got: 0, last: 0 };
               if (b.medals + ACH_MEDALS > SLOT_MEDALS_MAX) return "full";
-              const rate = b.medals === 0 ? adminSettings.slotRate : b.rate;
+              const rate = adminSettings.slotRate;
               tx.update(walletRef(), {
                 slot: { medals: b.medals + ACH_MEDALS, rate, day: b.day || 0, spent: b.spent || 0, got: b.got || 0, last: b.last || 0 },
                 achPaid: { ...(w.achPaid || {}), [a.id]: true },
@@ -20925,7 +20926,7 @@ draw();
           if (!snap.exists()) throw new Error("Chatterコインが足りません");
           const w = snap.data();
           const b = w.slot || { medals: 0, rate: 0, day: 0, spent: 0, got: 0, last: 0 };
-          const rate = b.medals > 0 ? b.rate : adminSettings.slotRate;
+          const rate = adminSettings.slotRate;
           const cost = n * rate;
           if ((w.coins || 0) < cost) throw new Error("Chatterコインが足りません");
           const same = b.day === today;
@@ -20966,14 +20967,15 @@ draw();
           if (!b) throw new Error("精算するメダルがありません");
           const same = b.day === today;
           const spent = same ? b.spent : 0, got = same ? b.got : 0;
+          const rate = adminSettings.slotRate;
           let cash = medals;
-          if (adminSettings.slotCap > 0 && !slotCapOff()) cash = Math.min(cash, Math.floor((adminSettings.slotCap - (got - spent)) / b.rate));
+          if (adminSettings.slotCap > 0 && !slotCapOff()) cash = Math.min(cash, Math.floor((adminSettings.slotCap - (got - spent)) / rate));
           if (cash <= 0) throw new Error(SLOT_CAP_ERROR);
-          const add = cash * b.rate;
+          const add = cash * rate;
           if (bank) slotBankDeposit(tx, b.medals - medals);
           tx.update(walletRef(), {
             coins: (w.coins || 0) + add,
-            slot: { medals: medals - cash, rate: b.rate, day: today, spent, got: got + add, last: cash },
+            slot: { medals: medals - cash, rate, day: today, spent, got: got + add, last: cash },
             updatedAt: serverTimestamp(),
           });
           return { cash, add, coins: (w.coins || 0) + add, capped: cash < medals };
@@ -21001,7 +21003,7 @@ draw();
     let chinLocal = null, chinTimer = 0;
     // いま持っている専用コイン（遊んでいる間はこのブラウザの枚数。まだ記録していない分も含む）
     const chinCoins = () => chinLocal ?? (walletChin()?.coins || 0);
-    // 負けた専用コイン（lost 枚）を銀行に入れる。admin/settings の slotRate でメダルに直す（100 は 5・10・20・50 で割り切れる）。
+    // 負けた専用コイン（lost 枚）を銀行に入れる。admin/settings の slotRate でメダルに直す（100 は 5・10・20・50・100 で割り切れる）。
     // firestore.rules の chinDepositOk と合わせる
     function chinBankDeposit(w, lost) {
       if (!Number.isInteger(lost) || lost <= 0 || lost > CHIN_MAX) return;
@@ -21157,7 +21159,7 @@ draw();
       }
       if (target !== n.balls) {
         const inc = target - n.balls, lost = Math.max(0, -inc);
-        // 負けた玉は銀行へ。slotRate が 20・50 のときはメダルに割り切れる分（2・5玉単位）だけ入れて、端数は owe に残す
+        // 負けた玉は銀行へ。slotRate が 20・50・100 のときはメダルに割り切れる分（2・5・10玉単位）だけ入れて、端数は owe に残す
         const rate = adminSettings.slotRate, unit = rate > 10 ? rate / 10 : 1;
         const pool = (n.owe || 0) + lost, k = lost > 0 ? Math.floor(pool / unit) * unit : 0;
         const base = { ...NUMA_EMPTY, ...n, balls: target, day: today, spent: same ? n.spent : 0, got: same ? n.got : 0, gain: gain0 + Math.max(0, inc) };
@@ -27936,7 +27938,7 @@ draw();
                 <select name="cap" class="input mt-1 py-1.5">${SLOT_CAPS.map((c) => `<option value="${c}" ${adminSettings.slotCap === c ? "selected" : ""}>${c ? `+${c.toLocaleString()}` : "なし"}</option>`).join("")}</select></label>
             </div>
             <div id="admin-capoff" class="rounded-xl bg-white ring-1 ring-slate-100 p-3"></div>
-            <p class="${adminNoteCls()} text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えても、すでにメダルを持っている人は、メダルが0になるまで借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
+            <p class="${adminNoteCls()} text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えると、すでにメダルを持っている人も含めて、すぐに新しい値で借りる・精算するようになります（持っているメダルの値打ちも変わります）。銀行の借金は、借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
             <button type="submit" class="btn-primary w-full">カジノの設定を保存</button>
           </form>
           <div class="!mt-5 space-y-3 lg:space-y-0 lg:!mt-2 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-3">
