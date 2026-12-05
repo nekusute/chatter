@@ -373,6 +373,15 @@
     @keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
     .toast { animation: toastIn .25s ease-out both; transition: opacity .25s, transform .25s; }
     .toast-out { opacity: 0; transform: translateY(-10px); }
+    /* 掲示板の書き込みの通知：下から飛び出して揺れ、光る枠で目立たせる */
+    @keyframes boardNoticeIn { 0% { opacity: 0; transform: translateY(40px) scale(.9); } 60% { opacity: 1; transform: translateY(-6px) scale(1.03); } 100% { transform: none; } }
+    @keyframes boardNoticeShake { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-12deg); } 40% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } 80% { transform: rotate(4deg); } }
+    @keyframes boardNoticeGlow { 0%, 100% { box-shadow: 0 10px 30px -8px rgb(244 63 94 / .55), 0 0 0 0 rgb(251 191 36 / .7); } 50% { box-shadow: 0 10px 30px -8px rgb(244 63 94 / .55), 0 0 0 6px rgb(251 191 36 / 0); } }
+    @keyframes boardNoticeBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+    .board-notice { animation: boardNoticeIn .45s cubic-bezier(.2,.9,.3,1.2) both, boardNoticeGlow 1.6s ease-in-out .45s 3; transition: opacity .3s, transform .3s; }
+    .board-notice-out { opacity: 0; transform: translateY(20px) scale(.95); }
+    .board-notice-bell { animation: boardNoticeShake .8s ease-in-out .3s 2; transform-origin: 50% 10%; }
+    .board-notice-bar { transform-origin: left; animation: boardNoticeBar linear forwards; }
 
     @keyframes float { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(40px, 30px) scale(1.08); } }
     .blob { position: absolute; border-radius: 9999px; filter: blur(70px); animation: float 18s ease-in-out infinite; }
@@ -906,6 +915,8 @@ const firebaseConfig = {
     <div class="absolute inset-0 bg-slate-900/40 backdrop-blur-sm fade-in" data-close></div>
     <div id="modal-host" class="relative w-full sm:max-w-md"></div>
   </div>
+  <!-- 掲示板の新しい書き込みの通知（ふつうの通知・トーストとは別。JS の showBoardNotice） -->
+  <div id="board-notice-root" class="fixed z-[61] bottom-24 md:bottom-5 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-5 w-[calc(100%-1.5rem)] max-w-sm flex flex-col gap-2 pointer-events-none" aria-live="polite"></div>
   <div id="toast-root" class="fixed z-[60] top-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-sm flex flex-col items-center gap-2 pointer-events-none"></div>
   <!-- スタンプにする SVG の選択（一覧を描き直してもファイル選択が途切れないよう、一覧の外に置いて <label for> で開く） -->
   <input type="file" id="sticker-file" accept=".svg,image/svg+xml" multiple class="sr-only" style="position:fixed" tabindex="-1" aria-hidden="true" />
@@ -14788,7 +14799,7 @@ draw();
       <li>専用コイン1枚＝Chatterコイン1,000枚＝100玉。1発で1玉（10コイン）を打ちます。</li>
       <li>打った玉のおよそ4分の1がクルーンに入ります。強さが強いほどクルーンに入りやすく、そのぶん1段目の当たり穴は狭くなります（1段目を突破する割合は同じ）。</li>
       <li>1段目（8穴）を突破すると +3玉、2段目（12穴）を突破すると +30玉。</li>
-      <li>3段目（16穴）の当たり穴に落ちれば「沼・完全攻略」。画面の「いま当たればもらえる額」を専用コインで受け取ります（1回 2,000枚まで）。</li>
+      <li>3段目（16穴）の当たり穴に落ちれば「沼・完全攻略」。画面の「いま当たればもらえる額」を専用コインで受け取ります（上限なし。払っても銀行の残高は減りません）。</li>
       <li>大当たりの確率は、払い額が大きいほど低くなります。払い戻し率はどの設定でも100%未満で、平均ではかならず負けます。ごくまれに大当たりを引いた人だけが勝ちます。</li>
       <li>沼が開くのは、前の大当たりから3,000玉以上を負けて銀行に入れたあとで、1日1回までです。銀行の払いが10枚に満たないときは、当たっても払い出しはありません。</li>
       <li>「精算する」で、100玉ごとに1,000コインに戻せます（100玉未満の端数は手元に残ります）。カジノのお休み中も精算はできます。</li>
@@ -14801,7 +14812,7 @@ draw();
 (() => {
   'use strict';
   // ---------- 通貨 ----------
-  const PER = 100, COIN = 10, NC = 1000, MAX_BALLS = 2000000, BUY = [1, 10, 50, 100];
+  const PER = 100, COIN = 10, NC = 1000, MAX_BALLS = 1000000000000, BUY = [1, 10, 50, 100];
   // ---------- 確率と期待値（1玉 = 10コイン。払い戻し率は「打った1玉に対して戻ってくる玉」の期待値） ----------
   // 突入 E（強さ 弱 0.24 / 中 0.25 / 強 0.26）→ 1段目 8穴：当たり 1/8 × (0.25 ÷ E) → 2段目 12穴：当たり 1/12 → 3段目 16穴：当たり c
   //   1段目の当たりを E で補正するので、1玉が1段目を突破する確率は強さに関係なく 1/32、2段目は 1/384（強さは見た目とクルーンに入る回数だけ変わる）
@@ -14813,7 +14824,7 @@ draw();
   //   設定4 96.0% → 0.788 / 設定5 96.5% → 0.793 / 設定6 97.0% → 0.798（どの設定でも 100% 未満なので、平均ではプレイヤーが損をする）
   //   例：設定2・銀行 100万コイン → V = 800枚：q = 0.768 ÷ 80,000 ≒ 1/104,000。1,000玉（1万コイン）で大当たりする確率 ≒ 0.96%
   //   例：設定2・銀行 20万コイン → V = 160枚：q = 0.768 ÷ 16,000 ≒ 1/20,800。1,000玉で ≒ 4.7%
-  //   例：設定2・銀行 500万コイン → V = 2,000枚（上限）：q = 0.768 ÷ 200,000 ≒ 1/260,000。1,000玉で ≒ 0.38%
+  //   例：設定2・銀行 500万コイン → V = 4,000枚：q = 0.768 ÷ 400,000 ≒ 1/520,000。1,000玉で ≒ 0.19%（払いに上限はなく、払っても銀行は減らない）
   //   q が上限 1/3000 にかかるのは V × 100 < 0.768 × 3000 ≒ 2,304玉（V が 23枚未満）のとき。そのときの期待値は 0.171875 + V × 100 ÷ 3000 で、RTP より低い
   // 大当たりが出ないとき（銀行の払いが10枚未満・今日はもう大当たりした・前の大当たりから銀行に入れた玉が3000玉未満・カジノがお休み）の期待値は 17.2%。
   //   （銀行の払いが10枚未満のときだけ、払い出しなしの大当たりが 1/20,000 で出る。期待値には入らない）
@@ -19415,6 +19426,7 @@ draw();
       threads: [], loaded: false, error: false, unsub: null, // 一覧（最後に書き込まれた順に BOARD_LIST_LIMIT 件）
       openId: null, thread: null, posts: [], postsLoaded: false, unsubThread: null, unsubPosts: null, // 開いているスレッド
       replyTo: null, sending: false, drafts: {}, rendered: false, stickBottom: false, deleting: null,
+      knownAt: new Map(), notifyReady: false, pendingJump: null, // 書き込みの通知：スレッドID -> 知っている lastAt（ms）・最初のサーバーの一覧を受け取ったか・開いたあと移動する番号
     };
     // 既読：スレッドID -> 最後に見たときの lastAt（ms）。_since：初めて掲示板を読み込んだ時刻（それより前の書き込みは既読扱い）
     const boardSeenKey = () => `chatter.boardSeen.${state.me?.id}`;
@@ -19449,7 +19461,19 @@ draw();
       board.unsub?.();
       board.unsub = onSnapshot(query(collection(db, "boards"), orderBy("lastAt", "desc"), limit(BOARD_LIST_LIMIT)),
         (snap) => {
+          // ほかの人の新しい書き込みを通知する（最初にサーバーから一覧を受け取るまでは、今までの書き込みなので出さない）
+          if (board.notifyReady && !snap.metadata.fromCache) {
+            for (const ch of snap.docChanges()) {
+              if (ch.type === "removed") continue;
+              const t = withId(ch.doc);
+              const at = ms(t.lastAt);
+              if (!at || t.lastBy === state.me?.id || at <= (board.knownAt.get(t.id) || 0) || Date.now() - at > BOARD_NOTICE_FRESH) continue;
+              notifyBoardPost(t);
+            }
+          }
           board.threads = snap.docs.map(withId);
+          for (const t of board.threads) board.knownAt.set(t.id, Math.max(board.knownAt.get(t.id) || 0, ms(t.lastAt)));
+          if (!snap.metadata.fromCache) board.notifyReady = true;
           board.loaded = true;
           board.error = false;
           renderSidebar();
@@ -19464,14 +19488,107 @@ draw();
     function boardReset() {
       closeBoardPane(false);
       board.unsub?.();
-      Object.assign(board, { threads: [], loaded: false, error: false, unsub: null, drafts: {} });
+      Object.assign(board, { threads: [], loaded: false, error: false, unsub: null, drafts: {}, knownAt: new Map(), notifyReady: false, pendingJump: null });
+      $("#board-notice-root").innerHTML = "";
       boardSeenCache = null;
+    }
+
+    // ============================================================
+    // 掲示板の書き込みの通知（ふつうの通知・トーストとは別）：ほかの人が書き込むと、画面の右下（スマホは下）に
+    // 目立つカードを出す（揺れるベル・光る枠・音）。「見る」でそのスレッドのその書き込みへ。設定は掲示板タブの一覧の上で切り替える（この端末に保存）
+    // ============================================================
+    const BOARD_NOTICE_MS = 12000, BOARD_NOTICE_MAX = 3, BOARD_NOTICE_FRESH = 5 * 60e3;
+    const boardNotifyOn = () => store.get("chatter.boardNotify") !== "off";
+    const boardSoundOn = () => store.get("chatter.boardSound") !== "off";
+    let boardAudio = null;
+    function playBoardChime() {
+      if (!boardSoundOn()) return;
+      try {
+        boardAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = boardAudio;
+        if (ctx.state === "suspended") ctx.resume();
+        [[880, 0], [1318.5, 0.13], [1760, 0.26]].forEach(([f, d]) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = "sine";
+          o.frequency.value = f;
+          const t = ctx.currentTime + d;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+          o.connect(g).connect(ctx.destination);
+          o.start(t);
+          o.stop(t + 0.4);
+        });
+      } catch (e) { console.warn(e); }
+    }
+    async function notifyBoardPost(t) {
+      if (!state.me || !boardNotifyOn() || isRestricted(state.me)) return;
+      // そのスレッドを開いて見ているときは出さない
+      if (board.openId === t.id && document.visibilityState === "visible" && $("#app").dataset.view === "chat") return;
+      const no = Number(t.postCount) || 1;
+      let p = null;
+      try {
+        const s = await getDoc(doc(db, "boards", t.id, "posts", String(no)));
+        if (s.exists()) p = withId(s);
+      } catch (e) { console.warn(e); }
+      if (!state.me || (p && p.deleted)) return;
+      showBoardNotice(t, no, p);
+    }
+    function showBoardNotice(t, no, p) {
+      const root = $("#board-notice-root");
+      root.querySelector(`[data-board-notice="${CSS.escape(t.id)}"]`)?.remove(); // 同じスレッドの前の通知は差し替える
+      while (root.children.length >= BOARD_NOTICE_MAX) root.firstElementChild.remove();
+      const el = document.createElement("div");
+      el.dataset.boardNotice = t.id;
+      el.setAttribute("role", "alert");
+      el.className = "board-notice pointer-events-auto relative overflow-hidden rounded-2xl text-[#fff] bg-gradient-to-br from-[#f59e0b] via-[#f97316] to-[#f43f5e] ring-2 ring-[#fcd34d]";
+      const name = p ? boardName(p) : BOARD_DEFAULT_NAME;
+      const text = p ? String(p.text || "").replace(/\s+/g, " ") : "";
+      el.innerHTML = `
+        <div class="flex items-start gap-3 p-3.5 pr-2">
+          <div class="board-notice-bell shrink-0 w-11 h-11 rounded-xl bg-[#fff]/25 grid place-items-center text-2xl leading-none">📢</div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[11px] font-bold tracking-wider text-[#fef3c7]">掲示板に新しい書き込み</div>
+            <div class="font-bold truncate">${esc(t.title)}</div>
+            <div class="text-sm text-[#fff]/90 truncate"><span class="font-semibold">${no}. ${esc(name)}</span>${text ? `：${esc(text)}` : ""}</div>
+            <div class="flex gap-2 mt-2.5">
+              <button type="button" data-open class="px-4 py-1.5 rounded-xl bg-[#fff] text-[#ea580c] text-sm font-bold shadow hover:bg-[#fffbeb] transition">見る</button>
+              <button type="button" data-dismiss class="px-3 py-1.5 rounded-xl bg-[#fff]/20 text-[#fff] text-sm font-semibold hover:bg-[#fff]/30 transition">あとで</button>
+            </div>
+          </div>
+          <button type="button" data-dismiss class="shrink-0 p-1.5 rounded-lg text-[#fff]/80 hover:text-[#fff] hover:bg-[#fff]/15 transition" aria-label="閉じる">${icon("x", "w-4 h-4")}</button>
+        </div>
+        <div class="board-notice-bar absolute left-0 bottom-0 h-1 w-full bg-[#fff]/70" style="animation-duration:${BOARD_NOTICE_MS}ms"></div>`;
+      let timer = 0;
+      const close = () => { clearTimeout(timer); el.style.animation = "none"; el.classList.add("board-notice-out"); setTimeout(() => el.remove(), 300); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(close, BOARD_NOTICE_MS); };
+      el.querySelector("[data-open]").onclick = () => {
+        close();
+        if (state.tab !== "board") setTab("board");
+        board.pendingJump = no;
+        if (board.openId === t.id) { renderBoardPosts(); if (board.pendingJump === no && document.getElementById(`board-post-${no}`)) { board.pendingJump = null; boardJump(no); } }
+        else openBoard(t.id);
+      };
+      el.querySelectorAll("[data-dismiss]").forEach((b) => { b.onclick = close; });
+      // カーソルを乗せている間は消さない
+      const bar = el.querySelector(".board-notice-bar");
+      el.addEventListener("mouseenter", () => { clearTimeout(timer); bar.style.animationPlayState = "paused"; });
+      el.addEventListener("mouseleave", () => { bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = ""; bar.style.animationDuration = `${BOARD_NOTICE_MS}ms`; arm(); });
+      root.appendChild(el);
+      arm();
+      playBoardChime();
     }
 
     function renderBoardList(q) {
       const toolbar = `
         <div class="px-2 pt-1 pb-3">
           <button type="button" data-action="create-board" class="btn-chip w-full text-white bg-gradient-to-r from-indigo-600 to-violet-600 shadow-md shadow-indigo-500/20 hover:from-indigo-500 hover:to-violet-500">${icon("plus", "w-4 h-4")}スレッドを立てる</button>
+          <div class="flex items-center gap-4 mt-2.5 px-1 text-xs font-semibold text-slate-500">
+            <span class="flex items-center gap-2">${icon("bell", "w-4 h-4")}書き込みの通知
+              <button type="button" data-action="board-notify-toggle" class="switch" role="switch" aria-checked="${boardNotifyOn()}" aria-label="掲示板の書き込みの通知"><span class="switch-knob"></span></button></span>
+            <span class="flex items-center gap-2 ${boardNotifyOn() ? "" : "opacity-40"}">音
+              <button type="button" data-action="board-sound-toggle" class="switch" role="switch" aria-checked="${boardSoundOn()}" aria-label="通知の音" ${boardNotifyOn() ? "" : "disabled"}><span class="switch-knob"></span></button></span>
+          </div>
         </div>`;
       if (!board.loaded) return toolbar + skeleton();
       if (board.error) return toolbar + emptyList("alert", "掲示板を読み込めませんでした", "少し待ってから開き直してください。");
@@ -19665,6 +19782,11 @@ draw();
       else box.scrollTop = board.rendered ? prevTop : 0;
       board.stickBottom = false;
       board.rendered = true;
+      if (board.pendingJump && document.getElementById(`board-post-${board.pendingJump}`)) {
+        const no = board.pendingJump;
+        board.pendingJump = null;
+        requestAnimationFrame(() => boardJump(no));
+      }
     }
 
     function boardJump(no) {
@@ -20988,8 +21110,8 @@ draw();
     // ゲームは numa-sync（玉の増減）/ numa-buy（購入）/ numa-cashout（精算）/ numa-jackpot（大当たり）/ numa-pot（銀行の払い額を聞く）を送り、
     // numa-config（玉・払い額・大当たりの条件）/ numa-result を受け取る
     // ============================================================
-    const NUMA_RATE = 1000, NUMA_BALL = 10, NUMA_PER = 100, NUMA_MAX = 2000000, NUMA_BUY_CHOICES = [1, 10, 50, 100];
-    const NUMA_STEP_MAX = 300, NUMA_GAIN_MAX = 10000, NUMA_JP_MIN = 10, NUMA_JP_MAX = 2000, NUMA_JP_NEED = 3000;
+    const NUMA_RATE = 1000, NUMA_BALL = 10, NUMA_PER = 100, NUMA_MAX = 1000000000000, NUMA_BUY_CHOICES = [1, 10, 50, 100];
+    const NUMA_STEP_MAX = 300, NUMA_GAIN_MAX = 10000, NUMA_JP_MIN = 10, NUMA_JP_NEED = 3000;
     const NUMA_EMPTY = { balls: 0, day: 0, spent: 0, got: 0, last: 0, gain: 0, dep: 0, owe: 0, jpDep: 0, jpDay: 0, jpPay: 0 };
     const walletNuma = () => state.wallet?.numa || null;
     let numaLocal = null, numaTimer = 0, numaChain = Promise.resolve();
@@ -21005,10 +21127,10 @@ draw();
     }
     // いま持っている玉（遊んでいる間はこのブラウザの数。まだ記録していない分も含む）
     const numaBalls = () => numaLocal ?? (walletNuma()?.balls || 0);
-    // 大当たりの払い額（専用コイン）：銀行のコイン換算（medals × slotRate）の8割を1000で割って切り捨て。上限 2000枚、10枚未満なら 0（大当たりなし）。
+    // 大当たりの払い額（専用コイン）：銀行のコイン換算（medals × slotRate）の8割を1000で割って切り捨て。上限なし、10枚未満なら 0（大当たりなし）。
     // firestore.rules の numaJackpotOk と合わせる
     function numaPotFor(medals, rate = adminSettings.slotRate) {
-      const p = Math.min(NUMA_JP_MAX, Math.floor(((medals || 0) * rate * 4) / 5000));
+      const p = Math.floor(((medals || 0) * rate * 4) / 5000);
       return p >= NUMA_JP_MIN ? p : 0;
     }
     // ゲームで増減した玉。記録はまとめて（最初の増減から SLOT_SYNC_MS 後に）行う
@@ -21121,7 +21243,8 @@ draw();
         numaResult(id, { op: "cashout", ok: false, balls: numaBalls(), message: e.code ? "精算できませんでした" : e.message });
       }
     }
-    // 大当たり：銀行の8割（専用コイン単位）を玉で受け取り、同じ取引で銀行から引き落とす（firestore.rules の numaJackpotOk・numaWithdrawOk と合わせる）
+    // 大当たり：銀行の8割（専用コイン単位）を玉で受け取る。払いは新しく作るので銀行の残高は減らさず、
+    // 同じ取引で銀行の jpPaid（大当たりで払った合計）に足す（firestore.rules の numaJackpotOk・numaJpPaidOk と合わせる）
     async function numaJackpot(id) {
       try {
         if (!state.me || isRestricted(state.me)) throw new Error("今は遊べません");
@@ -21139,11 +21262,10 @@ draw();
           const pay = numaPotFor(bank.medals || 0, rate);
           if (!pay) return { pay: 0, balls: b.balls, coins: w.coins || 0 };
           if (b.balls + pay * NUMA_PER > NUMA_MAX) throw new Error("玉が多すぎます。精算してからもう一度どうぞ");
-          const withdraw = (pay * NUMA_RATE) / rate;
           const same = b.day === today;
           const next = { ...b, balls: b.balls + pay * NUMA_PER, day: today, spent: same ? b.spent : 0, got: same ? b.got : 0, gain: same ? b.gain : 0, jpDay: today, jpDep: b.dep, jpPay: pay };
           tx.update(walletRef(), { numa: next, updatedAt: serverTimestamp() });
-          tx.update(bankRef(), { medals: bank.medals - withdraw, paid: (bank.paid || 0) + withdraw, updatedAt: serverTimestamp() });
+          tx.update(bankRef(), { jpPaid: (bank.jpPaid || 0) + pay, updatedAt: serverTimestamp() });
           return { pay, balls: next.balls, coins: w.coins || 0 };
         });
         numaLocal = r.balls;
@@ -28341,6 +28463,7 @@ draw();
         <div class="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-500">
           <div>これまでに貯まった：<b class="text-slate-700 tabular-nums">${(bankData.earned || 0).toLocaleString()}</b> 枚</div>
           <div>これまでに引き出した：<b class="text-slate-700 tabular-nums">${(bankData.paid || 0).toLocaleString()}</b> 枚</div>
+          <div>沼パチンコの大当たりで払った：<b class="text-slate-700 tabular-nums">${(bankData.jpPaid || 0).toLocaleString()}</b> 枚（専用コイン。銀行の残高は減りません）</div>
         </div>
         <p class="mt-2 text-xs text-slate-400 leading-relaxed">メダル1枚 ＝ ${rate} コイン（「カジノの設定」の「メダル1枚」のいまの値）でコインにして渡します。1人に1回で渡せるのは ${GRANT_MAX_COINS.toLocaleString()} コイン（${bankMaxPer().toLocaleString()} 枚）までです。</p>`;
     }
@@ -30786,6 +30909,8 @@ draw();
       "board-copy": (el) => { const p = board.posts.find((x) => x.no === Number(el.dataset.no)); if (p && !p.deleted) copyText(p.text, "書き込みをコピーしました"); },
       "board-delete-post": (el) => deleteBoardPost(Number(el.dataset.no)),
       "board-delete-thread": () => deleteBoardThread(),
+      "board-notify-toggle": () => { store.set("chatter.boardNotify", boardNotifyOn() ? "off" : "on"); renderSidebar(); toast(boardNotifyOn() ? "掲示板の書き込みを通知します" : "掲示板の書き込みの通知をオフにしました"); },
+      "board-sound-toggle": () => { store.set("chatter.boardSound", boardSoundOn() ? "off" : "on"); renderSidebar(); if (boardSoundOn()) playBoardChime(); },
       "open-game": (el) => openGame(el.dataset.id),
       "ww-create": () => openWwCreate(),
       "ww-rules": () => openWwRules(),
