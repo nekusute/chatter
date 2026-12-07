@@ -730,8 +730,8 @@ const firebaseConfig = {
           <h1 class="text-lg font-bold tracking-tight text-slate-900">Chatter</h1>
           <div class="ml-auto flex items-center gap-2 min-w-0">
             <button type="button" data-action="settings" class="icon-btn w-9 h-9" aria-label="設定" title="設定"><span data-icon="cog"></span></button>
-            <!-- 新着メッセージの通知のオン/オフ -->
-            <button type="button" id="notify-toggle" data-action="toggle-notify" class="switch" role="switch" aria-checked="false" aria-label="新着メッセージの通知"><span class="switch-knob"></span></button>
+            <!-- トークの新着の通知（画面の中のカード）のオン/オフ。PC の通知は設定から -->
+            <button type="button" id="notify-toggle" data-action="toggle-chat-notice" class="switch" role="switch" aria-checked="true" aria-label="トークの通知"><span class="switch-knob"></span></button>
             <!-- 無料オファー！（有料プランの一覧） -->
             <button type="button" data-action="open-plans" class="shrink-0 w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-amber-400 via-orange-500 to-pink-500 text-white shadow-md shadow-orange-500/30 hover:brightness-110 active:scale-95 transition" aria-label="無料オファー！" title="無料オファー！"><span data-icon="gift" data-icon-class="w-4 h-4"></span></button>
             <button type="button" data-action="profile" class="flex items-center gap-2 rounded-full pl-1 pr-3 py-1 hover:bg-slate-100 transition min-w-0" aria-label="プロフィール">
@@ -18664,8 +18664,20 @@ draw();
             settingRow("送信エフェクト", "メッセージを送ったとき・受け取ったときに、ショップの送信エフェクト（紙吹雪など）を表示します。端末の「視差効果を減らす」がオンのときは表示しません（このブラウザに保存されます）",
               `<button type="button" id="sendfx-toggle" data-action="toggle-sendfx" class="switch" role="switch" aria-checked="${sendFxEnabled()}" aria-label="送信エフェクト"><span class="switch-knob"></span></button>`),
           ])}
+          ${settingSection("通知", [
+            settingRow("トークの通知", "新着メッセージを画面の中に目立つカードで知らせます（画面上部のスイッチと同じです）",
+              `<button type="button" id="chat-notice-toggle" data-action="toggle-chat-notice" class="switch" role="switch" aria-checked="${chatNoticeOn()}" aria-label="トークの通知"><span class="switch-knob"></span></button>`),
+            `<div data-setting-row>${settingRow("通知の音", "カードを出すときに短い音を鳴らします",
+              `<button type="button" id="chat-sound-toggle" data-action="toggle-chat-sound" class="switch" role="switch" aria-checked="${chatSoundOn()}" aria-label="通知の音"><span class="switch-knob"></span></button>`)}</div>`,
+            settingRow("PC の通知", "パソコンやスマホの通知（画面の端に出るもの）でも知らせます。このページを開いている間だけ届きます",
+              `<button type="button" id="pc-notify-toggle" data-action="toggle-notify" class="switch" role="switch" aria-checked="${notifyEnabled()}" aria-label="PC の通知"><span class="switch-knob"></span></button>`),
+            `<div data-setting-row>${settingRow("タブを見ていないときだけ", "Chatter のタブを見ている間は PC の通知を出さず、別のタブや別のアプリを使っているときだけ出します",
+              `<button type="button" id="pc-bg-toggle" data-action="toggle-pc-bg" class="switch" role="switch" aria-checked="${pcBgOnly()}" aria-label="タブを見ていないときだけ PC の通知を出す"><span class="switch-knob"></span></button>`)}</div>`,
+          ])}
+          <p class="text-xs text-slate-400 leading-relaxed px-1">設定はこのブラウザに保存されます。掲示板の書き込みの通知は、掲示板タブの一覧の上で切り替えます。</p>
         </div>`);
       renderThemeToggle();
+      renderNotifySettings();
       renderAccentControls();
       renderFontControl();
     }
@@ -18673,18 +18685,52 @@ draw();
     // ============================================================
     // 通知（新着メッセージ）
     // ============================================================
-    // ページを開いている間（タブが裏にあっても）ブラウザの通知を出す。オン/オフはこのブラウザの localStorage に保存
-    const NOTIFY_KEY = "chatter:notify";
+    // ふつうは画面の中に目立つカード（掲示板の書き込みの通知と同じ形）を出す。画面上部のスイッチでオン/オフ（最初はオン）
+    // PC（ブラウザ）の通知は設定でオンにしたときだけ。「タブを見ていないときだけ」もオンにすると、Chatter のタブを見ている間は出さない
+    // どれもこのブラウザの localStorage に保存
+    const NOTIFY_KEY = "chatter:notify"; // PC の通知
+    const PC_BG_KEY = "chatter:notifyBgOnly";
+    const CHAT_NOTICE_KEY = "chatter:chatNotice";
+    const CHAT_SOUND_KEY = "chatter:chatSound";
     const shownNotifications = new Map(); // roomId（メンションは "<roomId>:mention"）-> Notification
 
     const notifyEnabled = () => store.get(NOTIFY_KEY) === "on" && "Notification" in window && Notification.permission === "granted";
+    const pcBgOnly = () => store.get(PC_BG_KEY) !== "off";
+    const chatNoticeOn = () => store.get(CHAT_NOTICE_KEY) !== "off";
+    const chatSoundOn = () => store.get(CHAT_SOUND_KEY) !== "off";
+    const pageActive = () => document.visibilityState === "visible" && document.hasFocus();
+    // いま PC の通知を出してよいか
+    const pcNotifyNow = () => notifyEnabled() && !(pcBgOnly() && pageActive());
 
     function renderNotifyToggle() {
-      const on = notifyEnabled();
+      const on = chatNoticeOn();
       const btn = $("#notify-toggle");
       btn.setAttribute("aria-checked", on);
-      btn.title = on ? "通知：オン" : "通知：オフ";
+      btn.title = on ? "トークの通知：オン" : "トークの通知：オフ";
       btn.firstElementChild.innerHTML = icon(on ? "bell" : "bell-off", "w-3.5 h-3.5");
+      renderNotifySettings();
+    }
+
+    // 設定画面の「通知」の各スイッチ（開いていなければ何もしない）
+    function renderNotifySettings() {
+      const set = (id, on, disabled) => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.setAttribute("aria-checked", on);
+        b.disabled = !!disabled;
+        b.closest("[data-setting-row]")?.classList.toggle("opacity-40", !!disabled);
+      };
+      set("chat-notice-toggle", chatNoticeOn());
+      set("chat-sound-toggle", chatSoundOn(), !chatNoticeOn());
+      set("pc-notify-toggle", notifyEnabled());
+      set("pc-bg-toggle", pcBgOnly(), !notifyEnabled());
+    }
+
+    function toggleChatNotice() {
+      store.set(CHAT_NOTICE_KEY, chatNoticeOn() ? "off" : "on");
+      renderNotifyToggle();
+      if (!chatNoticeOn()) $("#board-notice-root").querySelectorAll('[data-notice^="chat:"]').forEach((e) => e.remove());
+      toast(chatNoticeOn() ? "トークの通知をオンにしました" : "トークの通知をオフにしました");
     }
 
     // スマホの Chrome などはページから直接通知を出せず例外になる（Service Worker が必要）
@@ -18729,8 +18775,8 @@ draw();
     async function toggleNotify() {
       if (notifyEnabled()) {
         store.set(NOTIFY_KEY, "off");
-        renderNotifyToggle();
-        toast("通知をオフにしました");
+        renderNotifySettings();
+        toast("PC の通知をオフにしました");
         return;
       }
       if (!("Notification" in window)) throw new Error("このブラウザは通知に対応していません。");
@@ -18741,12 +18787,12 @@ draw();
         throw new Error("通知が許可されませんでした。");
       }
       // 試しに1件出して、このブラウザで通知を表示できるか確かめる
-      if (!(await showNotification("Chatter", { body: "通知をオンにしました。このページを開いている間、新着メッセージをお知らせします。", tag: "chatter:test" }))) {
+      if (!(await showNotification("Chatter", { body: "PC の通知をオンにしました。このページを開いている間、新着メッセージをお知らせします。", tag: "chatter:test" }))) {
         throw new Error("このブラウザでは通知を表示できません。iPhone の場合は、共有メニューから「ホーム画面に追加」したアプリで開いてお試しください。");
       }
       store.set(NOTIFY_KEY, "on");
-      renderNotifyToggle();
-      toast("通知をオンにしました");
+      renderNotifySettings();
+      toast("PC の通知をオンにしました");
     }
 
     // グループごとの通知のオフ（このブラウザの localStorage にユーザーごとに保存。オフのグループはメンションも通知しない）
@@ -18779,7 +18825,7 @@ draw();
 
     // ルーム一覧の更新で、最後のメッセージが新しくなったトークを通知する
     function notifyNewMessages(prevLast) {
-      if (!notifyEnabled() || isRestricted(state.me)) return; // 制限中はトークの内容を知らせない
+      if ((!chatNoticeOn() && !notifyEnabled()) || isRestricted(state.me)) return; // 制限中はトークの内容を知らせない
       const muted = mutedRooms();
       for (const room of state.rooms) {
         const lm = room.lastMessage;
@@ -18787,10 +18833,11 @@ draw();
         const prev = prevLast.get(room.id) || 0;
         // 自分の送信は通知しない（最後がシステムメッセージでも、その前に新着があるかもしれないので確かめる）
         if (!lm || lm.senderId === selfId(room) || at <= prev) continue;
-        // 開いて見ているトーク（ブラウザが画面に出ていても、別のアプリを使っているときは通知する）
-        if (room.id === state.activeRoomId && document.visibilityState === "visible" && document.hasFocus()) continue;
+        // 開いて見ているトーク（ブラウザが画面に出ていても、別のアプリを使っているときは PC の通知を出す）
+        const viewing = room.id === state.activeRoomId && document.visibilityState === "visible";
+        if (viewing && document.hasFocus()) continue;
         if (room.type !== "dm" && muted.has(room.id)) continue; // 通知をオフにしたグループ・オープンチャット
-        notifyMessage(room, lm, at, prev).catch((e) => console.warn(e));
+        notifyMessage(room, lm, at, prev, !viewing).catch((e) => console.warn(e));
       }
     }
 
@@ -18808,17 +18855,54 @@ draw();
       return [lm];
     }
 
-    // 複数のタブで開いていても、1件のメッセージにつき通知は1回だけ出す
-    async function notifyMessage(room, lm, at, prev) {
+    // 画面の中のカード（トークの新着）。メンションがあればそちらを目立たせる
+    function showChatNotice(room, msgs) {
+      if (!msgs.length) return;
+      const group = room.type === "group";
+      const mention = group ? msgs.filter(mentionsMe).at(-1) : null;
+      const m = mention || msgs.at(-1);
+      const sender = userName(m.senderId, m.senderName);
+      const text = String(m.text || "").replace(/\s+/g, " ").slice(0, 100);
+      const multi = room.type !== "dm";
+      const label = mention ? (mention.mentions?.includes(state.me.id) ? `${esc(sender)} さんからのメンション` : `${esc(sender)} さんから全員へのメンション`)
+        : msgs.length > 1 ? `新着メッセージ ${msgs.length} 件` : "新着メッセージ";
+      showNotice({
+        key: `chat:${room.id}`, // 同じトークのカードは最新に差し替える
+        theme: mention
+          ? { bg: "from-[#ec4899] via-[#f43f5e] to-[#ef4444] ring-[#fda4af]", label: "text-[#ffe4e6]", btn: "text-[#e11d48]" }
+          : { bg: "from-[#6366f1] via-[#8b5cf6] to-[#d946ef] ring-[#c4b5fd]", label: "text-[#ede9fe]", btn: "text-[#6d28d9]" },
+        emoji: mention ? "🔔" : "💬",
+        label,
+        title: esc(roomTitle(room)),
+        line: multi && !mention ? `<span class="font-semibold">${esc(sender)}</span>：${esc(text)}` : esc(text),
+        openLabel: "開く",
+        onOpen: () => {
+          const r = state.rooms.find((x) => x.id === room.id);
+          if (r) openRoom(r.id, r);
+        },
+      });
+      if (chatSoundOn()) playChime();
+    }
+
+    // 画面の中のカードはタブごとに出す。PC の通知は、複数のタブで開いていても1件のメッセージにつき1回だけ出す
+    async function notifyMessage(room, lm, at, prev, inapp) {
       const me = state.me;
+      let msgsP = null;
+      const getMsgs = () => (msgsP ||= newMessagesSince(room, lm, at, prev).then((l) => l.filter((m) => notifiable(m, room))));
+      if (inapp && chatNoticeOn()) {
+        const msgs = await getMsgs();
+        if (state.me === me && chatNoticeOn() && !isRestricted(state.me)
+          && !(room.id === state.activeRoomId && document.visibilityState === "visible")) showChatNotice(room, msgs);
+      }
+      if (!pcNotifyNow()) return;
       const show = async () => {
         if (state.me !== me) return;
         const key = `${room.id}:${at}`;
         const recent = store.json("chatter:notified", []);
         if (recent.includes(key)) return;
         store.set("chatter:notified", JSON.stringify([key, ...recent].slice(0, 50)));
-        const msgs = (await newMessagesSince(room, lm, at, prev)).filter((m) => notifiable(m, room));
-        if (state.me !== me || !notifyEnabled()) return;
+        const msgs = await getMsgs();
+        if (state.me !== me || !pcNotifyNow()) return;
         const group = room.type === "group";
         const multi = room.type !== "dm"; // グループ・オープンチャットは送信者の名前を付ける
         const mentions = group ? msgs.filter(mentionsMe) : [];
@@ -18858,6 +18942,7 @@ draw();
     }
 
     function closeNotification(roomId) {
+      closeNotice(`chat:${roomId}`);
       for (const key of [roomId, `${roomId}:mention`]) {
         shownNotifications.get(key)?.close();
         shownNotifications.delete(key);
@@ -19505,8 +19590,7 @@ draw();
     const boardNotifyOn = () => store.get("chatter.boardNotify") !== "off";
     const boardSoundOn = () => store.get("chatter.boardSound") !== "off";
     let boardAudio = null;
-    function playBoardChime() {
-      if (!boardSoundOn()) return;
+    function playChime() {
       try {
         boardAudio ||= new (window.AudioContext || window.webkitAudioContext)();
         const ctx = boardAudio;
@@ -19538,25 +19622,25 @@ draw();
       if (!state.me || (p && p.deleted)) return;
       showBoardNotice(t, no, p);
     }
-    function showBoardNotice(t, no, p) {
+    // 目立つ通知カード（掲示板の書き込み・トークの新着で共通）。key が同じ前のカードは差し替える。同時に出すのは BOARD_NOTICE_MAX 枚まで
+    // タブが裏にある間は消えるまでの時間を数えない（戻ってきたときに見られるように）
+    function showNotice({ key, theme, emoji, label, title, line, openLabel = "見る", onOpen }) {
       const root = $("#board-notice-root");
-      root.querySelector(`[data-board-notice="${CSS.escape(t.id)}"]`)?.remove(); // 同じスレッドの前の通知は差し替える
+      root.querySelector(`[data-notice="${CSS.escape(key)}"]`)?.remove();
       while (root.children.length >= BOARD_NOTICE_MAX) root.firstElementChild.remove();
       const el = document.createElement("div");
-      el.dataset.boardNotice = t.id;
+      el.dataset.notice = key;
       el.setAttribute("role", "alert");
-      el.className = "board-notice pointer-events-auto relative overflow-hidden rounded-2xl text-[#fff] bg-gradient-to-br from-[#f59e0b] via-[#f97316] to-[#f43f5e] ring-2 ring-[#fcd34d]";
-      const name = p ? boardName(p) : BOARD_DEFAULT_NAME;
-      const text = p ? String(p.text || "").replace(/\s+/g, " ") : "";
+      el.className = `board-notice pointer-events-auto relative overflow-hidden rounded-2xl text-[#fff] bg-gradient-to-br ring-2 ${theme.bg}`;
       el.innerHTML = `
         <div class="flex items-start gap-3 p-3.5 pr-2">
-          <div class="board-notice-bell shrink-0 w-11 h-11 rounded-xl bg-[#fff]/25 grid place-items-center text-2xl leading-none">📢</div>
+          <div class="board-notice-bell shrink-0 w-11 h-11 rounded-xl bg-[#fff]/25 grid place-items-center text-2xl leading-none">${emoji}</div>
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] font-bold tracking-wider text-[#fef3c7]">掲示板に新しい書き込み</div>
-            <div class="font-bold truncate">${esc(t.title)}</div>
-            <div class="text-sm text-[#fff]/90 truncate"><span class="font-semibold">${no}. ${esc(name)}</span>${text ? `：${esc(text)}` : ""}</div>
+            <div class="text-[11px] font-bold tracking-wider ${theme.label}">${label}</div>
+            <div class="font-bold truncate">${title}</div>
+            <div class="text-sm text-[#fff]/90 truncate">${line}</div>
             <div class="flex gap-2 mt-2.5">
-              <button type="button" data-open class="px-4 py-1.5 rounded-xl bg-[#fff] text-[#ea580c] text-sm font-bold shadow hover:bg-[#fffbeb] transition">見る</button>
+              <button type="button" data-open class="px-4 py-1.5 rounded-xl bg-[#fff] text-sm font-bold shadow hover:brightness-95 transition ${theme.btn}">${openLabel}</button>
               <button type="button" data-dismiss class="px-3 py-1.5 rounded-xl bg-[#fff]/20 text-[#fff] text-sm font-semibold hover:bg-[#fff]/30 transition">あとで</button>
             </div>
           </div>
@@ -19564,23 +19648,47 @@ draw();
         </div>
         <div class="board-notice-bar absolute left-0 bottom-0 h-1 w-full bg-[#fff]/70" style="animation-duration:${BOARD_NOTICE_MS}ms"></div>`;
       let timer = 0;
-      const close = () => { clearTimeout(timer); el.style.animation = "none"; el.classList.add("board-notice-out"); setTimeout(() => el.remove(), 300); };
-      const arm = () => { clearTimeout(timer); timer = setTimeout(close, BOARD_NOTICE_MS); };
-      el.querySelector("[data-open]").onclick = () => {
-        close();
-        if (state.tab !== "board") setTab("board");
-        board.pendingJump = no;
-        if (board.openId === t.id) { renderBoardPosts(); if (board.pendingJump === no && document.getElementById(`board-post-${no}`)) { board.pendingJump = null; boardJump(no); } }
-        else openBoard(t.id);
+      const bar = el.querySelector(".board-notice-bar");
+      const close = () => { clearTimeout(timer); el.noticeArm = null; el.style.animation = "none"; el.classList.add("board-notice-out"); setTimeout(() => el.remove(), 300); };
+      const arm = () => {
+        clearTimeout(timer);
+        bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = ""; bar.style.animationDuration = `${BOARD_NOTICE_MS}ms`;
+        if (document.visibilityState !== "visible") { bar.style.animationPlayState = "paused"; return; } // 戻ってきたら数え始める
+        timer = setTimeout(close, BOARD_NOTICE_MS);
       };
+      el.noticeArm = arm;
+      el.querySelector("[data-open]").onclick = () => { close(); onOpen(); };
       el.querySelectorAll("[data-dismiss]").forEach((b) => { b.onclick = close; });
       // カーソルを乗せている間は消さない
-      const bar = el.querySelector(".board-notice-bar");
       el.addEventListener("mouseenter", () => { clearTimeout(timer); bar.style.animationPlayState = "paused"; });
-      el.addEventListener("mouseleave", () => { bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = ""; bar.style.animationDuration = `${BOARD_NOTICE_MS}ms`; arm(); });
+      el.addEventListener("mouseleave", arm);
       root.appendChild(el);
       arm();
-      playBoardChime();
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      for (const el of $("#board-notice-root").children) el.noticeArm?.();
+    });
+    const closeNotice = (key) => $("#board-notice-root").querySelector(`[data-notice="${CSS.escape(key)}"]`)?.remove();
+
+    function showBoardNotice(t, no, p) {
+      const name = p ? boardName(p) : BOARD_DEFAULT_NAME;
+      const text = p ? String(p.text || "").replace(/\s+/g, " ") : "";
+      showNotice({
+        key: `board:${t.id}`,
+        theme: { bg: "from-[#f59e0b] via-[#f97316] to-[#f43f5e] ring-[#fcd34d]", label: "text-[#fef3c7]", btn: "text-[#ea580c]" },
+        emoji: "📢",
+        label: "掲示板に新しい書き込み",
+        title: esc(t.title),
+        line: `<span class="font-semibold">${no}. ${esc(name)}</span>${text ? `：${esc(text)}` : ""}`,
+        onOpen: () => {
+          if (state.tab !== "board") setTab("board");
+          board.pendingJump = no;
+          if (board.openId === t.id) { renderBoardPosts(); if (board.pendingJump === no && document.getElementById(`board-post-${no}`)) { board.pendingJump = null; boardJump(no); } }
+          else openBoard(t.id);
+        },
+      });
+      if (boardSoundOn()) playChime();
     }
 
     function renderBoardList(q) {
@@ -24888,7 +24996,7 @@ draw();
           <div class="mt-3 flex items-center gap-3 rounded-2xl bg-slate-50 ring-1 ring-slate-100 px-4 py-3">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-semibold text-slate-800">このオープンチャットの通知</div>
-              <div class="text-xs text-slate-400 leading-relaxed mt-0.5">${notifyEnabled() ? "オフにすると、このオープンチャットの通知は届きません" : "画面上部の通知スイッチをオンにすると、新着メッセージが通知されます"}</div>
+              <div class="text-xs text-slate-400 leading-relaxed mt-0.5">${(chatNoticeOn() || notifyEnabled()) ? "オフにすると、このオープンチャットの通知は届きません" : "画面上部の通知スイッチをオンにすると、新着メッセージが通知されます"}</div>
             </div>
             <button type="button" id="room-notify-toggle" data-action="toggle-room-notify" class="switch" role="switch" aria-checked="${notifyOn}" aria-label="このオープンチャットの通知"><span class="switch-knob">${icon(notifyOn ? "bell" : "bell-off", "w-3.5 h-3.5")}</span></button>
           </div>` : ""}
@@ -29546,7 +29654,7 @@ draw();
           <div class="mt-5 flex items-center gap-3 rounded-2xl bg-slate-50 ring-1 ring-slate-100 px-4 py-3">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-semibold text-slate-800">このグループの通知</div>
-              <div class="text-xs text-slate-400 leading-relaxed mt-0.5">${notifyEnabled()
+              <div class="text-xs text-slate-400 leading-relaxed mt-0.5">${(chatNoticeOn() || notifyEnabled())
                 ? "オフにすると、メンションを含めてこのグループの通知は届きません"
                 : "画面上部の通知スイッチをオンにすると、新着メッセージとメンションが通知されます"}</div>
             </div>
@@ -30916,7 +31024,7 @@ draw();
       "board-delete-post": (el) => deleteBoardPost(Number(el.dataset.no)),
       "board-delete-thread": () => deleteBoardThread(),
       "board-notify-toggle": () => { store.set("chatter.boardNotify", boardNotifyOn() ? "off" : "on"); renderSidebar(); toast(boardNotifyOn() ? "掲示板の書き込みを通知します" : "掲示板の書き込みの通知をオフにしました"); },
-      "board-sound-toggle": () => { store.set("chatter.boardSound", boardSoundOn() ? "off" : "on"); renderSidebar(); if (boardSoundOn()) playBoardChime(); },
+      "board-sound-toggle": () => { store.set("chatter.boardSound", boardSoundOn() ? "off" : "on"); renderSidebar(); if (boardSoundOn()) playChime(); },
       "open-game": (el) => openGame(el.dataset.id),
       "ww-create": () => openWwCreate(),
       "ww-rules": () => openWwRules(),
@@ -31010,6 +31118,9 @@ draw();
       "draw-group-icon": () => openGroupIconEditor(),
       "remove-group-icon": () => removeGroupIcon(),
       "toggle-notify": () => toggleNotify(),
+      "toggle-chat-notice": () => toggleChatNotice(),
+      "toggle-chat-sound": () => { store.set(CHAT_SOUND_KEY, chatSoundOn() ? "off" : "on"); renderNotifySettings(); if (chatSoundOn()) playChime(); },
+      "toggle-pc-bg": () => { store.set(PC_BG_KEY, pcBgOnly() ? "off" : "on"); renderNotifySettings(); toast(pcBgOnly() ? "タブを見ていないときだけ PC の通知を出します" : "タブを見ているときも PC の通知を出します"); },
       "settings": () => openSettings(),
       "toggle-theme": () => toggleTheme(),
       "set-font": (el) => setAppFont(el.dataset.font),
