@@ -503,6 +503,24 @@
     /* メッセージ内のリンクはダブルタップで開くので、ダブルタップでの拡大をさせない（2 回目がリンクの少し外に当たることもあるので一覧全体） */
     #messages { touch-action: manipulation; }
 
+    /* ロゴの隠しミニゲーム（openLetters）。背景はテーマカラー（applyAccent が上書きする --c-p-indigo / --c-p-violet） */
+    #letters-root { position: fixed; inset: 0; z-index: 55; overflow: hidden; color: #fff;
+      background: linear-gradient(150deg, rgb(var(--c-p-indigo-500)), rgb(var(--c-p-violet-600))); }
+    html.dark #letters-root { background: linear-gradient(150deg, rgb(var(--c-p-indigo-700)), rgb(var(--c-p-violet-800))); }
+    #letters-root .lt-glass { background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
+    #letters-root .lt-ghost { background: rgb(255 255 255 / .16); color: #fff; }
+    #letters-root .lt-ghost:hover { background: rgb(255 255 255 / .26); }
+    #letters-root .lt-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 7rem; padding: .7rem 1.25rem; border-radius: 1rem;
+      font-weight: 700; background: #fff; color: rgb(var(--c-p-indigo-700)); box-shadow: 0 6px 18px rgb(0 0 0 / .18); transition: transform .1s; }
+    #letters-root .lt-btn.lt-ghost { background: rgb(255 255 255 / .16); color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .35); }
+    #letters-root .lt-btn:active { transform: scale(.96); }
+    #letters-root .lt-card { padding: 1.5rem; border-radius: 1.5rem; background: rgb(0 0 0 / .18); backdrop-filter: blur(4px); }
+    #letters-root .lt-slot { width: 2.1rem; height: 2.6rem; border-radius: .7rem; display: grid; place-items: center; font-weight: 800; font-size: 1.3rem; }
+    #letters-root .lt-done { background: #fff; color: rgb(var(--c-p-indigo-600)); }
+    #letters-root .lt-next { background: #fde047; color: #713f12; animation: lt-glow 1s ease-in-out infinite; }
+    #letters-root .lt-todo { background: rgb(255 255 255 / .14); color: rgb(255 255 255 / .55); }
+    @keyframes lt-glow { 50% { box-shadow: 0 0 0 5px rgb(253 224 71 / .4); transform: translateY(-3px); } }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
     }
@@ -726,8 +744,11 @@ const firebaseConfig = {
       <!-- サイドバー（トーク一覧 / ユーザー / グループ） -->
       <aside id="sidebar" class="w-full md:w-[380px] lg:w-[420px] shrink-0 flex flex-col bg-white md:border-r md:border-slate-200 overflow-hidden">
         <div class="px-4 pt-4 pb-3 flex items-center gap-3">
-          <div class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white grid place-items-center shadow-md shadow-indigo-500/30" data-icon="chat" data-icon-class="w-5 h-5"></div>
-          <h1 class="text-lg font-bold tracking-tight text-slate-900">Chatter</h1>
+          <!-- ロゴ：5回続けて押すと隠しミニゲーム（tapLogo / openLetters） -->
+          <div id="app-logo" data-action="logo-tap" class="flex items-center gap-3 shrink-0 cursor-pointer select-none" style="-webkit-tap-highlight-color: transparent">
+            <div id="app-logo-icon" class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white grid place-items-center shadow-md shadow-indigo-500/30" data-icon="chat" data-icon-class="w-5 h-5"></div>
+            <h1 class="text-lg font-bold tracking-tight text-slate-900">Chatter</h1>
+          </div>
           <div class="ml-auto flex items-center gap-2 min-w-0">
             <button type="button" data-action="settings" class="icon-btn w-9 h-9" aria-label="設定" title="設定"><span data-icon="cog"></span></button>
             <!-- トークの新着の通知（画面の中のカード）のオン/オフ。PC の通知は設定から -->
@@ -23051,6 +23072,10 @@ draw();
       { id: "shop-master", game: "shop", name: "買い物の達人", desc: "ショップの商品をすべて購入した", hidden: true },
       // coffee-break：設定のテーマカラーを #c0ffee にすると解除
       { id: "coffee-break", game: "theme", name: "コーヒーブレイク", desc: "設定のテーマカラーを #c0ffee にした", hidden: true },
+      // privacy-runner：プライバシーポリシーの隠しミニゲーム（openRunner）を開くと解除
+      { id: "privacy-runner", game: "privacy", name: "隅々まで読む人", desc: "プライバシーポリシーに隠されたゲームを見つけた", hidden: true },
+      // logo-tapper：左上のロゴを5回続けて押して、隠しミニゲーム（openLetters）を開くと解除
+      { id: "logo-tapper", game: "logo", name: "ロゴ連打", desc: "ロゴを5回押した", hidden: true },
     ];
     const ACH_SECRET = "secret"; // 実績の一覧の「隠し」のタブ
     const ACH_CASINO = "casino"; // 実績の一覧の「カジノ」のタブ（カジノの9つのゲームをまとめる）
@@ -26171,7 +26196,8 @@ draw();
         "トークの相手は第三者ではなく、トークの相手です。トークの相手には、送信したメッセージが表示されます。",
       ]],
       ["第6条（Cookie 等）", [
-        "本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いのブラウザに保存します。",
+        // 「ブラウザ」はミニゲーム（openRunner）の隠しボタン。文章と見分けがつかないようにしている
+        `本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いの<button type="button" data-action="open-runner" tabindex="-1" style="all:unset;cursor:text">ブラウザ</button>に保存します。`,
         "保存された設定は、お使いのブラウザに保存されているため、お使いのブラウザでのみ利用されます。お使いでないブラウザでは利用されません。",
       ]],
       ["第7条（安全管理）", [
@@ -26258,6 +26284,669 @@ draw();
       "制定日：本ポリシーを制定した日<br />最終改定日：本ポリシーを最後に改定した日");
     const openTerms = () => openLegal("利用規約", "Chatter をご利用いただくにあたっての決まりごと", TERMS_OF_SERVICE,
       "以上<br />（「以上」とは、ここで終わりであることをいいます。）");
+
+    // ============================================================
+    // 隠しミニゲーム「Chatter ラン」：プライバシーポリシー第6条の「ブラウザ」（文章に見えるボタン）から開く。
+    // 吹き出しのキャラをジャンプさせて障害物をよける。よけた数がスコアで、1つにつき RUNNER_COIN コイン。
+    // ゲームタブには出さない（GAMES に入れない）。記録は users/{id}/games/runner、コインは wallet/main に、
+    // ほかのゲームと同じ形（同じトランザクション・lastGame）で書く（firestore.rules の coinsFor と合わせる）
+    // ============================================================
+    const RUNNER_ID = "runner";
+    const RUNNER_COIN = 1000;
+    const RUNNER_MAX = 500; // 1回でコインになる障害物の数の上限（firestore.rules の coinsFor と合わせる）
+    const runnerCoins = (score) => RUNNER_COIN * Math.min(score, RUNNER_MAX);
+    let runnerGame = null;
+
+    // 隠しミニゲーム（runner・letters）の記録とコイン：ゲームの記録と wallet/main を同じトランザクションで書く（firestore.rules の coinsFor と合わせる）
+    async function saveHiddenGame(gameId, score, coins) {
+      if (!state.me || isRestricted(state.me) || !Number.isInteger(score) || score <= 0) return 0;
+      score = Math.min(score, GAME_SCORE_MAX);
+      const me = state.me;
+      const ref = doc(db, "users", me.id, "games", gameId);
+      const walletRef = doc(db, "users", me.id, "wallet", "main");
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const wallet = await tx.get(walletRef);
+        const prev = snap.exists() ? snap.data() : null;
+        if (!prev) {
+          tx.set(ref, { best: score, plays: 1, lastScore: score, total: score, bestAt: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        } else {
+          const better = score > prev.best;
+          tx.update(ref, {
+            best: better ? score : prev.best, plays: prev.plays + 1, lastScore: score, total: gameTotal(prev) + score,
+            ...(better ? { bestAt: serverTimestamp() } : {}), updatedAt: serverTimestamp(),
+          });
+        }
+        if (wallet.exists()) tx.update(walletRef, { coins: (wallet.data().coins || 0) + coins, lastGame: gameId, updatedAt: serverTimestamp() });
+        else tx.set(walletRef, { coins, lastGame: gameId, updatedAt: serverTimestamp() });
+      });
+      return coins;
+    }
+    function finishRunner(score) {
+      if (score <= 0 || !state.me) return;
+      const me = state.me;
+      saveHiddenGame(RUNNER_ID, score, runnerCoins(score))
+        .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（障害物 ${Math.min(score, RUNNER_MAX)} 個 × ${RUNNER_COIN.toLocaleString()}枚）`); })
+        .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
+    }
+
+    function openRunner() {
+      openModal(`
+        ${modalHead("Chatter ラン", "吹き出しをジャンプさせて、障害物をよけよう")}
+        <div class="px-6 pb-6">
+          <div class="flex items-center justify-between gap-2 text-xs text-slate-500 mb-2">
+            <span>よけた数 <b id="runner-score" class="text-base text-slate-800 tabular-nums">0</b></span>
+            <span>🪙 <b id="runner-coins" class="text-amber-600 tabular-nums">0</b></span>
+            <span>ベスト <b id="runner-best" class="text-slate-700 tabular-nums">0</b></span>
+          </div>
+          <canvas id="runner-canvas" class="block w-full rounded-2xl ring-1 ring-slate-200 touch-none select-none cursor-pointer" style="aspect-ratio: 3 / 1" aria-label="Chatter ラン"></canvas>
+          <p class="mt-2 text-[11px] text-slate-400 text-center leading-relaxed">スペース・↑キー・タップでジャンプ（長押しで高く跳べます）<br />障害物を1つよけるごとに Chatterコイン ${RUNNER_COIN.toLocaleString()} 枚</p>
+          <button type="button" data-action="open-privacy" class="btn-secondary w-full mt-4">${icon("back", "w-4 h-4")}プライバシーポリシーに戻る</button>
+        </div>`, () => { runnerGame?.stop(); runnerGame = null; }, { wide: "lg:max-w-2xl" });
+      unlockAchievement("privacy", "privacy-runner"); // 隠し実績：見つけた
+      document.activeElement?.blur?.();
+      runnerGame = createRunner($("#runner-canvas"));
+    }
+
+    function createRunner(canvas) {
+      const ctx = canvas.getContext("2d");
+      const W = 600, H = 200, GROUND = 168;
+      const P = { x: 56, w: 34, h: 28 };
+      const fit = () => {
+        const dpr = Math.min(3, window.devicePixelRatio || 1);
+        const cw = canvas.clientWidth || W;
+        canvas.width = Math.round(cw * dpr);
+        canvas.height = Math.round((cw / 3) * dpr);
+      };
+      fit();
+      const ro = new ResizeObserver(fit);
+      ro.observe(canvas);
+      let mode = "ready"; // ready：始める前 / play：遊んでいる / over：ぶつかった
+      let y = 0, vy = 0, holding = false, obstacles = [], pops = [], speed = 300, spawnIn = 1, score = 0, t = 0, groundX = 0, overAt = 0, raf = 0, last = null;
+      let best = state.gameStats.get(RUNNER_ID)?.best ?? 0;
+      const clouds = Array.from({ length: 4 }, (_, i) => ({ x: i * 170 + Math.random() * 60, y: 22 + Math.random() * 50, s: 0.7 + Math.random() * 0.5 }));
+      const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v.toLocaleString(); };
+      const hud = () => { setText("runner-score", score); setText("runner-coins", runnerCoins(score)); setText("runner-best", Math.max(best, score)); };
+      hud();
+      const reset = () => { y = 0; vy = 0; obstacles = []; pops = []; speed = 300; spawnIn = 0.9; score = 0; t = 0; hud(); };
+
+      const makeObstacle = () => {
+        const r = Math.random(), x = W + 10;
+        if (score >= 8 && r < 0.2) { const high = Math.random() < 0.5; return { kind: "plane", x, w: 30, h: 18, lift: high ? 46 : 14 }; }
+        if (r < 0.45) { const n = score >= 5 ? 1 + Math.floor(Math.random() * 3) : 1; return { kind: "badge", n, x, w: n * 24 + (n - 1) * 2, h: 24, lift: 0 }; }
+        if (r < 0.72) return { kind: "mail", x, w: 34, h: 24, lift: 0 };
+        const n = 2 + Math.floor(Math.random() * 2);
+        return { kind: "stack", n, x, w: 28, h: n * 17, lift: 0 };
+      };
+      const jump = () => { if (y <= 0) vy = 640; };
+      const gameOver = () => {
+        mode = "over";
+        overAt = performance.now();
+        holding = false;
+        best = Math.max(best, score);
+        hud();
+        finishRunner(score);
+      };
+      const press = () => {
+        if (mode === "ready") { reset(); mode = "play"; jump(); }
+        else if (mode === "play") jump();
+        else if (performance.now() - overAt > 600) { reset(); mode = "play"; }
+        holding = true;
+      };
+      const isJumpKey = (e) => e.code === "Space" || e.code === "ArrowUp" || e.key === " ";
+      const onKeyDown = (e) => { if (!isJumpKey(e)) return; e.preventDefault(); if (!e.repeat) press(); };
+      const onKeyUp = (e) => { if (!isJumpKey(e)) return; e.preventDefault(); holding = false; };
+      const onDown = (e) => { e.preventDefault(); press(); };
+      const onUp = () => { holding = false; };
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      canvas.addEventListener("pointerdown", onDown);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+
+      const update = (dt) => {
+        t += dt;
+        speed = Math.min(720, 300 + score * 6 + t * 4);
+        vy -= (vy > 0 && holding ? 1560 : 2400) * dt; // 上昇中に押し続けると高く跳ぶ
+        y += vy * dt;
+        if (y <= 0) { y = 0; vy = 0; }
+        groundX = (groundX + speed * dt) % 24;
+        for (const c of clouds) {
+          c.x -= speed * 0.15 * c.s * dt;
+          if (c.x < -70) { c.x = W + Math.random() * 80; c.y = 22 + Math.random() * 50; }
+        }
+        spawnIn -= dt;
+        if (spawnIn <= 0) {
+          obstacles.push(makeObstacle());
+          spawnIn = (speed * 0.7 + 150 + Math.random() * 280) / speed;
+        }
+        for (const o of obstacles) {
+          o.x -= speed * dt;
+          if (!o.passed && o.x + o.w < P.x) {
+            o.passed = true;
+            score++;
+            pops.push({ x: P.x + 4, y: GROUND - y - P.h - 8, a: 1 });
+            hud();
+          }
+        }
+        obstacles = obstacles.filter((o) => o.x + o.w > -20);
+        for (const p of pops) { p.y -= 40 * dt; p.a -= 1.4 * dt; }
+        pops = pops.filter((p) => p.a > 0);
+        // 当たり判定（見た目より少し小さめ）
+        const pl = P.x + 5, pr = P.x + P.w - 5, pb = GROUND - y - 2, pt = GROUND - y - P.h + 5;
+        if (obstacles.some((o) => pl < o.x + o.w - 3 && pr > o.x + 3 && pb > GROUND - o.lift - o.h + 3 && pt < GROUND - o.lift - 2)) gameOver();
+      };
+
+      const bubble = (x, by, w, h, r, fill, tail = true) => {
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, by, w, h, r);
+        if (tail) { ctx.moveTo(x + 6, by + h - 2); ctx.lineTo(x + 4, by + h + 7); ctx.lineTo(x + 15, by + h - 2); }
+        ctx.fill();
+      };
+      const draw = (now) => {
+        const dark = document.documentElement.classList.contains("dark");
+        const C = dark
+          ? { sky1: "#0f172a", sky2: "#1e293b", cloud: "rgba(148,163,184,.18)", ground: "#475569", text: "#e2e8f0", sub: "#94a3b8", body: "#818cf8", mail: "#e2e8f0", stack: "#64748b" }
+          : { sky1: "#eef2ff", sky2: "#ffffff", cloud: "rgba(99,102,241,.10)", ground: "#94a3b8", text: "#1e293b", sub: "#64748b", body: "#6366f1", mail: "#ffffff", stack: "#cbd5e1" };
+        const s = canvas.width / W;
+        ctx.setTransform(s, 0, 0, s, 0, 0);
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, C.sky1); g.addColorStop(1, C.sky2);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+        // 雲（小さな吹き出し）
+        for (const c of clouds) bubble(c.x, c.y, 46 * c.s, 20 * c.s, 9 * c.s, C.cloud);
+        // 地面
+        ctx.fillStyle = C.ground;
+        ctx.fillRect(0, GROUND, W, 2);
+        for (let x = -groundX; x < W; x += 24) ctx.fillRect(x, GROUND + 8, 10, 1.5);
+        // 障害物
+        for (const o of obstacles) {
+          const ob = GROUND - o.lift, ot = ob - o.h;
+          if (o.kind === "badge") {
+            for (let i = 0; i < o.n; i++) {
+              const cx = o.x + 12 + i * 26;
+              ctx.fillStyle = "#ef4444";
+              ctx.beginPath(); ctx.arc(cx, ot + 12, 12, 0, Math.PI * 2); ctx.fill();
+              ctx.fillStyle = "#fff"; ctx.font = "bold 14px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+              ctx.fillText("!", cx, ot + 13);
+            }
+          } else if (o.kind === "mail") {
+            ctx.fillStyle = C.mail; ctx.strokeStyle = C.sub; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.roundRect(o.x, ot, o.w, o.h, 3); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(o.x + 1, ot + 2); ctx.lineTo(o.x + o.w / 2, ot + 13); ctx.lineTo(o.x + o.w - 1, ot + 2); ctx.stroke();
+            ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(o.x + o.w - 2, ot + 1, 5, 0, Math.PI * 2); ctx.fill();
+          } else if (o.kind === "stack") {
+            for (let i = 0; i < o.n; i++) {
+              const by = ob - (i + 1) * 17;
+              bubble(o.x, by, o.w, 14, 6, C.stack, false);
+              ctx.fillStyle = C.sub;
+              for (let d = 0; d < 3; d++) { ctx.beginPath(); ctx.arc(o.x + 8 + d * 6, by + 7, 1.6, 0, Math.PI * 2); ctx.fill(); }
+            }
+          } else {
+            const flap = Math.sin(now / 80) * 2;
+            ctx.fillStyle = "#38bdf8";
+            ctx.beginPath(); ctx.moveTo(o.x, ot + 9); ctx.lineTo(o.x + o.w, ot + flap); ctx.lineTo(o.x + o.w - 6, ob); ctx.closePath(); ctx.fill();
+            ctx.fillStyle = "#0ea5e9";
+            ctx.beginPath(); ctx.moveTo(o.x, ot + 9); ctx.lineTo(o.x + o.w - 6, ob); ctx.lineTo(o.x + o.w - 10, ot + 11); ctx.closePath(); ctx.fill();
+          }
+        }
+        // プレイヤー（吹き出しのキャラ）
+        const bob = mode === "play" && y <= 0 ? Math.abs(Math.sin(now / 70)) * 1.5 : 0;
+        const pt = GROUND - y - P.h - bob;
+        bubble(P.x, pt, P.w, P.h - 7, 9, C.body);
+        const ex = [P.x + 20, P.x + 28], ey = pt + 9;
+        if (mode === "over") {
+          ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+          for (const x of ex) { ctx.beginPath(); ctx.moveTo(x - 2.5, ey - 2.5); ctx.lineTo(x + 2.5, ey + 2.5); ctx.moveTo(x + 2.5, ey - 2.5); ctx.lineTo(x - 2.5, ey + 2.5); ctx.stroke(); }
+        } else {
+          const blink = Math.floor(now / 160) % 25 === 0;
+          for (const x of ex) {
+            ctx.fillStyle = "#fff";
+            if (blink) ctx.fillRect(x - 3, ey, 6, 1.5);
+            else { ctx.beginPath(); ctx.arc(x, ey, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#1e1b4b"; ctx.beginPath(); ctx.arc(x + 1, ey, 1.8, 0, Math.PI * 2); ctx.fill(); }
+          }
+        }
+        // よけたときの +1,000
+        ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+        ctx.font = "bold 12px system-ui, sans-serif";
+        for (const p of pops) { ctx.globalAlpha = Math.max(0, p.a); ctx.fillStyle = "#f59e0b"; ctx.fillText(`+${RUNNER_COIN.toLocaleString()}`, p.x, p.y); }
+        ctx.globalAlpha = 1;
+        // 案内
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        if (mode === "ready") {
+          ctx.fillStyle = C.text; ctx.font = "bold 18px system-ui, sans-serif";
+          ctx.fillText("スペース・タップでスタート", W / 2, 70);
+        } else if (mode === "over") {
+          ctx.fillStyle = C.text; ctx.font = "bold 20px system-ui, sans-serif";
+          ctx.fillText("ゲームオーバー", W / 2, 56);
+          ctx.font = "13px system-ui, sans-serif"; ctx.fillStyle = C.sub;
+          ctx.fillText(`よけた数 ${score.toLocaleString()} ／ 🪙 ${runnerCoins(score).toLocaleString()} 枚`, W / 2, 84);
+          if (performance.now() - overAt > 600) ctx.fillText("スペース・タップでもう一度", W / 2, 106);
+        }
+      };
+      const loop = (now) => {
+        raf = requestAnimationFrame(loop);
+        const dt = Math.min(0.033, (now - (last ?? now)) / 1000);
+        last = now;
+        if (mode === "play") update(dt);
+        draw(now);
+      };
+      raf = requestAnimationFrame(loop);
+
+      return {
+        stop() {
+          cancelAnimationFrame(raf);
+          ro.disconnect();
+          window.removeEventListener("keydown", onKeyDown);
+          window.removeEventListener("keyup", onKeyUp);
+          canvas.removeEventListener("pointerdown", onDown);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          // 遊んでいる途中で閉じたときも、それまでによけた分は記録する
+          if (mode === "play") { mode = "over"; finishRunner(score); }
+        },
+      };
+    }
+
+    // ============================================================
+    // 隠しミニゲーム「Chatter タイピング落とし」：左上のロゴ（アイコン・「Chatter」の文字）を5回続けて押すと開く（間が1.5秒あいたら数え直し）。
+    // 1〜4回目はロゴが揺れ（だんだん強く）、5回目で小刻みに震えてから、ロゴの位置からテーマカラーの円が画面いっぱいに広がり、その上にゲームを出す。
+    // 閉じると円が縮んでロゴに戻る。prefers-reduced-motion のときは揺れ・広がりを省く。
+    // 落ちてくる C h a t t e r の文字を、受け皿で「Chatter」の順に受け止める。違う文字を受けるとライフが1減る（3つ）。取り逃しは何もなし。
+    // 1単語そろうごとに LETTERS_COIN コイン（1回で最大 LETTERS_MAX 単語分）。記録は users/{id}/games/letters（firestore.rules の coinsFor と合わせる）
+    // ============================================================
+    const LETTERS_ID = "letters";
+    const LETTERS_WORD = "Chatter";
+    const LETTERS_COIN = 1000;
+    const LETTERS_MAX = 50; // 1回でコインになる単語の数の上限（firestore.rules の coinsFor と合わせる）
+    const lettersCoins = (words) => LETTERS_COIN * Math.min(words, LETTERS_MAX);
+    let logoTaps = 0, logoTapAt = 0, logoBusy = false, lettersGame = null;
+
+    function tapLogo() {
+      const logo = $("#app-logo");
+      if (!logo || logoBusy || !state.me) return;
+      const now = performance.now();
+      logoTaps = now - logoTapAt >= 1500 ? 1 : logoTaps + 1;
+      logoTapAt = now;
+      const rm = reducedMotion();
+      if (logoTaps < 5) {
+        if (rm) return;
+        const a = 1.5 + logoTaps * 1.5; // 押すたびに少しずつ強く揺れる
+        logo.animate([
+          { transform: "none" },
+          { transform: `translateX(${-a / 2}px) rotate(${-a}deg)` },
+          { transform: `translateX(${a / 2}px) rotate(${a}deg)` },
+          { transform: `rotate(${-a / 2}deg)` },
+          { transform: "none" },
+        ], { duration: 240 + logoTaps * 40, easing: "ease-out" });
+        return;
+      }
+      logoTaps = 0;
+      logoBusy = true;
+      if (rm) { openLetters(); return; }
+      const tremble = logo.animate([
+        { transform: "translate(0, 0)" },
+        { transform: "translate(-2px, 1px) rotate(-2deg)" },
+        { transform: "translate(2px, -1px) rotate(2deg)" },
+        { transform: "translate(-1px, -1px) rotate(-1deg)" },
+        { transform: "translate(0, 0)" },
+      ], { duration: 85, iterations: 9 });
+      tremble.onfinish = () => openLetters();
+    }
+
+    // ロゴのアイコンの中心（画面に出ていないときは画面の中央）
+    function logoCenter() {
+      const r = $("#app-logo-icon")?.getBoundingClientRect();
+      const visible = r && r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+      return visible ? [r.left + r.width / 2, r.top + r.height / 2] : [innerWidth / 2, innerHeight / 2];
+    }
+    const circleAt = (rad, [x, y]) => `circle(${rad}px at ${x}px ${y}px)`;
+    const coverRadius = ([x, y]) => Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 20;
+
+    function openLetters() {
+      document.getElementById("letters-root")?.remove();
+      lettersGame?.stop();
+      logoBusy = true;
+      const rm = reducedMotion();
+      const c = logoCenter();
+      const root = document.createElement("div");
+      root.id = "letters-root";
+      root.setAttribute("role", "dialog");
+      root.setAttribute("aria-label", "Chatter タイピング落とし");
+      root.innerHTML = `
+        <div id="letters-ui" class="h-full flex flex-col items-center" style="opacity: 0">
+          <div class="w-full max-w-[520px] flex-1 min-h-0 flex flex-col px-4" style="padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom))">
+            <div class="flex items-center gap-3">
+              <div class="font-bold text-lg tracking-tight">Chatter タイピング落とし</div>
+              <button type="button" data-lt="close" class="lt-ghost ml-auto w-9 h-9 rounded-full grid place-items-center" aria-label="閉じる">${icon("x")}</button>
+            </div>
+            <div class="mt-2 flex items-center justify-between text-sm">
+              <span id="letters-lives" class="tracking-widest" aria-label="ライフ"></span>
+              <span>単語 <b id="letters-words" class="tabular-nums">0</b></span>
+              <span>🪙 <b id="letters-coins" class="tabular-nums">0</b></span>
+            </div>
+            <div id="letters-word" class="mt-3 flex justify-center gap-1.5" aria-live="polite"></div>
+            <div id="letters-field" class="lt-glass relative mt-3 flex-1 min-h-[260px] rounded-3xl overflow-hidden touch-none select-none">
+              <canvas class="absolute inset-0 w-full h-full"></canvas>
+              <div id="letters-panel" class="absolute inset-0 grid place-items-center p-6 text-center"></div>
+            </div>
+            <p class="mt-2 text-[11px] text-center" style="color: rgb(255 255 255 / .75)">← → キー・マウス・ドラッグで受け皿を動かして、「Chatter」の順に文字を受け止めよう</p>
+          </div>
+        </div>`;
+      root.style.clipPath = circleAt(18, c);
+      document.body.append(root);
+      root.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-lt]");
+        if (!b) return;
+        if (b.dataset.lt === "close") closeLetters();
+        else if (b.dataset.lt === "start") lettersGame?.start();
+      });
+      unlockAchievement("logo", "logo-tapper"); // 隠し実績：ロゴ連打
+      const show = () => {
+        root.style.clipPath = "none";
+        lettersGame = createLetters(root);
+        const ui = root.querySelector("#letters-ui");
+        ui.animate([{ opacity: 0, transform: "scale(.97)" }, { opacity: 1, transform: "none" }], { duration: rm ? 0 : 220, fill: "forwards" });
+        if (!isCoarse()) root.querySelector('[data-lt="start"]')?.focus();
+      };
+      if (rm) { show(); return; }
+      const grow = root.animate([{ clipPath: circleAt(18, c) }, { clipPath: circleAt(coverRadius(c), c) }], { duration: 650, easing: "cubic-bezier(.55, 0, .35, 1)", fill: "forwards" });
+      grow.onfinish = () => { show(); grow.cancel(); }; // 広げ終わったら円の切り抜きを外す（画面を回しても全体を覆う）
+    }
+
+    function closeLetters() {
+      const root = document.getElementById("letters-root");
+      if (!root || root.dataset.closing) return;
+      root.dataset.closing = "1";
+      lettersGame?.stop();
+      lettersGame = null;
+      const done = () => { root.remove(); logoBusy = false; };
+      if (reducedMotion()) { done(); return; }
+      const c = logoCenter();
+      root.querySelector("#letters-ui").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: "forwards" });
+      const shrink = root.animate([{ clipPath: circleAt(coverRadius(c), c) }, { clipPath: circleAt(18, c), opacity: 1, offset: .92 }, { clipPath: circleAt(18, c), opacity: 0 }],
+        { duration: 600, delay: 120, easing: "cubic-bezier(.55, 0, .35, 1)", fill: "forwards" });
+      shrink.onfinish = done;
+    }
+
+    function createLetters(root) {
+      const field = root.querySelector("#letters-field"), canvas = field.querySelector("canvas"), panel = root.querySelector("#letters-panel");
+      const ctx = canvas.getContext("2d");
+      const S = 44; // 文字ブロックの大きさ
+      const basket = { x: 150, tx: 150, w: 96, h: 34 };
+      let W = 300, H = 400;
+      const fit = () => {
+        const dpr = Math.min(3, window.devicePixelRatio || 1);
+        W = field.clientWidth || 300;
+        H = field.clientHeight || 400;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        basket.x = basket.tx = Math.min(Math.max(basket.tx, basket.w / 2), W - basket.w / 2);
+      };
+      const ro = new ResizeObserver(fit);
+      ro.observe(field);
+      fit();
+      basket.x = basket.tx = W / 2;
+      const accent = `rgb(${getComputedStyle(document.documentElement).getPropertyValue("--c-p-indigo-600").trim() || "79 70 229"})`;
+      let mode = "ready"; // ready：始める前 / play：遊んでいる / over：ゲームオーバー
+      let items = [], parts = [], pops = [], idx = 0, words = 0, lives = 3, spawnIn = 0.5, flash = 0, shake = 0, cheer = 0, raf = 0, last = null;
+      const keys = { l: false, r: false };
+      const byOf = () => H - basket.h - 18; // 受け皿の上の端
+
+      const hud = () => {
+        const set = (id, html) => { const el = root.querySelector(id); if (el) el.innerHTML = html; };
+        set("#letters-lives", "❤️".repeat(lives) + "🤍".repeat(3 - lives));
+        set("#letters-words", words.toLocaleString());
+        set("#letters-coins", lettersCoins(words).toLocaleString());
+        set("#letters-word", [...LETTERS_WORD].map((ch, i) =>
+          `<span class="lt-slot ${i < idx ? "lt-done" : i === idx ? "lt-next" : "lt-todo"}">${i <= idx ? ch : "＿"}</span>`).join(""));
+      };
+      const showPanel = () => {
+        if (mode === "play") { panel.innerHTML = ""; panel.style.pointerEvents = "none"; return; }
+        panel.style.pointerEvents = "";
+        panel.innerHTML = mode === "ready" ? `
+          <div class="lt-card">
+            <div class="text-4xl">💬</div>
+            <p class="mt-2 font-bold text-lg">「Chatter」の順に受け止めよう</p>
+            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .8)">違う文字を受けるとハートが減ります<br />1単語そろうごとに 🪙 ${LETTERS_COIN.toLocaleString()}</p>
+            <button type="button" data-lt="start" class="lt-btn mt-4">スタート</button>
+          </div>` : `
+          <div class="lt-card">
+            <p class="font-bold text-2xl">ゲームオーバー</p>
+            <p class="mt-3 text-sm" style="color: rgb(255 255 255 / .85)">完成させた単語</p>
+            <p class="text-4xl font-bold tabular-nums">${words.toLocaleString()}</p>
+            <p class="mt-2 text-sm">🪙 <b class="tabular-nums">${lettersCoins(words).toLocaleString()}</b> 枚ゲット${words > LETTERS_MAX ? `（${LETTERS_MAX}単語分まで）` : ""}</p>
+            <div class="mt-5 flex gap-2 justify-center">
+              <button type="button" data-lt="start" class="lt-btn">もう一度</button>
+              <button type="button" data-lt="close" class="lt-btn lt-ghost">閉じる</button>
+            </div>
+          </div>`;
+        if (!isCoarse()) panel.querySelector('[data-lt="start"]')?.focus();
+      };
+      hud();
+      showPanel();
+
+      const finish = () => {
+        if (words <= 0 || !state.me) return;
+        const me = state.me, n = words;
+        saveHiddenGame(LETTERS_ID, n, lettersCoins(n))
+          .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（${Math.min(n, LETTERS_MAX)}単語 × ${LETTERS_COIN.toLocaleString()}枚）`); })
+          .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
+      };
+      const start = () => {
+        items = []; parts = []; pops = []; idx = 0; words = 0; lives = 3; spawnIn = 0.5; flash = 0; shake = 0; cheer = 0;
+        mode = "play";
+        document.activeElement?.blur?.();
+        hud();
+        showPanel();
+      };
+      const over = () => {
+        mode = "over";
+        keys.l = keys.r = false;
+        hud();
+        showPanel();
+        finish();
+      };
+
+      const burst = (x, y, n, color, chars = null) => {
+        for (let i = 0; i < n; i++) {
+          const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.3, v = 220 + Math.random() * 320;
+          parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: chars ? "#fff" : color, ch: chars?.[i % chars.length] ?? null, size: chars ? 22 : 4 + Math.random() * 5, rot: 0, vr: (Math.random() - 0.5) * 10 });
+        }
+      };
+      const CONFETTI = ["#fde047", "#f472b6", "#34d399", "#60a5fa", "#fb923c", "#ffffff"];
+      const spawn = () => {
+        const need = LETTERS_WORD[idx];
+        const others = [...new Set(LETTERS_WORD)].filter((ch) => ch !== need);
+        const ch = Math.random() < 0.42 ? need : others[Math.floor(Math.random() * others.length)];
+        const x = S / 2 + 6 + Math.random() * Math.max(1, W - S - 12);
+        const sp = Math.min(560, (170 + words * 22) * Math.min(1.4, Math.max(0.8, H / 560))); // 落ちる速さ（px/秒）。単語がそろうほど速く
+        items.push({ ch, x, y: -S, vy: sp * (0.9 + Math.random() * 0.2), rot: (Math.random() - 0.5) * 0.3, vr: (Math.random() - 0.5) * 0.5 });
+      };
+      const caught = (it) => {
+        const by = byOf();
+        if (it.ch === LETTERS_WORD[idx]) {
+          idx++;
+          burst(it.x, by, 6, "#ffffff");
+          if (idx === LETTERS_WORD.length) {
+            idx = 0;
+            words++;
+            cheer = 1.2;
+            burst(basket.x, by, 14, null, [...LETTERS_WORD]);
+            for (let i = 0; i < 4; i++) burst(Math.random() * W, H * 0.45, 10, CONFETTI[i]);
+            pops.push({ x: basket.x, y: by - 30, a: 1, text: `+${LETTERS_COIN.toLocaleString()}` });
+          }
+        } else {
+          lives--;
+          flash = 1;
+          shake = 0.35;
+          burst(it.x, by, 10, "#f87171");
+          pops.push({ x: it.x, y: by - 20, a: 1, text: "ミス！" });
+          if (lives <= 0) { hud(); over(); return; }
+        }
+        hud();
+      };
+
+      const update = (dt) => {
+        const dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
+        if (dir) basket.tx += dir * 560 * dt;
+        basket.tx = Math.min(Math.max(basket.tx, basket.w / 2), W - basket.w / 2);
+        basket.x += (basket.tx - basket.x) * Math.min(1, dt * 18);
+        if (mode === "play") {
+          spawnIn -= dt;
+          if (spawnIn <= 0) {
+            spawn();
+            if (Math.random() < Math.min(0.5, words * 0.06)) spawn(); // 進むほど同時に落ちる文字が増える
+            spawnIn = Math.max(0.36, 1.05 - words * 0.06) * (0.8 + Math.random() * 0.4);
+          }
+          const by = byOf();
+          for (const it of items) {
+            const prevBottom = it.y + S / 2;
+            it.y += it.vy * dt;
+            it.rot += it.vr * dt;
+            const bottom = it.y + S / 2;
+            if (!it.hit && prevBottom <= by + 8 && bottom >= by && Math.abs(it.x - basket.x) < basket.w / 2 + S * 0.2) {
+              it.hit = true;
+              caught(it);
+              if (mode !== "play") break;
+            }
+          }
+          items = items.filter((it) => !it.hit && it.y - S / 2 < H);
+        }
+        for (const p of parts) { p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt * 0.9; }
+        parts = parts.filter((p) => p.life > 0 && p.y < H + 40);
+        for (const p of pops) { p.y -= 50 * dt; p.a -= dt * 1.2; }
+        pops = pops.filter((p) => p.a > 0);
+        flash = Math.max(0, flash - dt * 3);
+        shake = Math.max(0, shake - dt);
+        cheer = Math.max(0, cheer - dt);
+      };
+
+      const roundBox = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
+      const draw = () => {
+        ctx.clearRect(0, 0, W, H);
+        ctx.save();
+        if (shake > 0) ctx.translate((Math.random() - 0.5) * 10 * shake, (Math.random() - 0.5) * 6 * shake);
+        // 落ちてくる文字
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const it of items) {
+          ctx.save();
+          ctx.translate(it.x, it.y);
+          ctx.rotate(it.rot);
+          ctx.shadowColor = "rgb(0 0 0 / .18)";
+          ctx.shadowBlur = 8;
+          ctx.shadowOffsetY = 3;
+          ctx.fillStyle = "#fff";
+          roundBox(-S / 2, -S / 2, S, S, 12);
+          ctx.fill();
+          ctx.shadowColor = "transparent";
+          ctx.fillStyle = accent;
+          ctx.font = "800 26px system-ui, sans-serif";
+          ctx.fillText(it.ch, 0, 1);
+          ctx.restore();
+        }
+        // 受け皿（吹き出し）。中に次の文字を薄く出す
+        const by = byOf(), bx = basket.x - basket.w / 2;
+        ctx.shadowColor = "rgb(0 0 0 / .2)";
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.roundRect(bx, by, basket.w, basket.h, 14);
+        ctx.moveTo(bx + 16, by + basket.h - 2);
+        ctx.lineTo(bx + 10, by + basket.h + 10);
+        ctx.lineTo(bx + 30, by + basket.h - 2);
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        if (mode === "play") {
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = 0.5;
+          ctx.font = "700 13px system-ui, sans-serif";
+          ctx.fillText(`つぎ「${LETTERS_WORD[idx]}」`, basket.x, by + basket.h / 2 + 1);
+          ctx.globalAlpha = 1;
+        }
+        // 弾ける文字・紙吹雪
+        for (const p of parts) {
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
+          ctx.fillStyle = p.color;
+          if (p.ch) {
+            ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+            ctx.font = `800 ${p.size}px system-ui, sans-serif`;
+            ctx.fillText(p.ch, 0, 0);
+            ctx.restore();
+          } else ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size * 0.6);
+        }
+        ctx.globalAlpha = 1;
+        for (const p of pops) {
+          ctx.globalAlpha = Math.max(0, p.a);
+          ctx.fillStyle = p.text.startsWith("+") ? "#fde047" : "#fecaca";
+          ctx.font = "800 16px system-ui, sans-serif";
+          ctx.fillText(p.text, p.x, p.y);
+        }
+        ctx.globalAlpha = 1;
+        // 1単語そろったとき
+        if (cheer > 0) {
+          const k = Math.min(1, cheer / 0.3), sc = 1 + (1.2 - cheer) * 0.25;
+          ctx.save();
+          ctx.globalAlpha = k;
+          ctx.translate(W / 2, H * 0.38);
+          ctx.scale(sc, sc);
+          ctx.fillStyle = "#fff";
+          ctx.shadowColor = "rgb(0 0 0 / .25)";
+          ctx.shadowBlur = 12;
+          ctx.font = "900 40px system-ui, sans-serif";
+          ctx.fillText("Chatter!", 0, 0);
+          ctx.restore();
+        }
+        ctx.restore();
+        if (flash > 0) { ctx.fillStyle = `rgb(248 113 113 / ${flash * 0.35})`; ctx.fillRect(0, 0, W, H); }
+      };
+      const loop = (now) => {
+        raf = requestAnimationFrame(loop);
+        const dt = Math.min(0.033, (now - (last ?? now)) / 1000);
+        last = now;
+        update(dt);
+        draw();
+      };
+      raf = requestAnimationFrame(loop);
+
+      // 操作：← →（A / D）キー、マウスを動かす、指でドラッグ・タップ。Esc で閉じる
+      const onKeyDown = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeLetters(); return; }
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") { keys.l = true; e.preventDefault(); }
+        else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") { keys.r = true; e.preventDefault(); }
+        else return;
+        e.stopImmediatePropagation();
+      };
+      const onKeyUp = (e) => {
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.l = false;
+        else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.r = false;
+      };
+      const toX = (e) => { basket.tx = e.clientX - field.getBoundingClientRect().left; };
+      const onDown = (e) => { if (e.target.closest("[data-lt]")) return; toX(e); field.setPointerCapture?.(e.pointerId); };
+      window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("keyup", onKeyUp, true);
+      field.addEventListener("pointerdown", onDown);
+      field.addEventListener("pointermove", toX);
+
+      return {
+        start,
+        stop() {
+          cancelAnimationFrame(raf);
+          ro.disconnect();
+          window.removeEventListener("keydown", onKeyDown, true);
+          window.removeEventListener("keyup", onKeyUp, true);
+          field.removeEventListener("pointerdown", onDown);
+          field.removeEventListener("pointermove", toX);
+          // 遊んでいる途中で閉じたときも、それまでにそろえた単語の分は記録する
+          if (mode === "play") { mode = "over"; finish(); }
+        },
+      };
+    }
 
     // フォントの追加（Chatter Plus 以上）。選んだフォントはこのブラウザに保存。プランが無いときは既定のフォントに戻す
     const FONT_KEY = "chatter:font";
@@ -33866,6 +34555,8 @@ draw();
       "room-info": () => openRoomInfo(),
       "open-plans": () => openPlans(),
       "open-privacy": () => openPrivacy(),
+      "open-runner": () => openRunner(),
+      "logo-tap": () => tapLogo(),
       "open-terms": () => openTerms(),
       "subscribe-plan": (el) => subscribePlan(el, el.dataset.plan),
       "cancel-plan": () => cancelPlan(),
