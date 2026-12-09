@@ -26555,13 +26555,19 @@ draw();
     // 1〜4回目は何も起こらず、5回目で小刻みに震えてから、ロゴの位置からテーマカラーの円が画面いっぱいに広がり、その上にゲームを出す。
     // 閉じると円が縮んでロゴに戻る。prefers-reduced-motion のときは揺れ・広がりを省く。
     // 落ちてくる C h a t t e r の文字を、受け皿で「Chatter」の順に受け止める。違う文字を受けるとライフが1減る（3つ）。取り逃しは何もなし。
-    // 1単語そろうごとに LETTERS_COIN コイン（1回で最大 LETTERS_MAX 単語分）。記録は users/{id}/games/letters（firestore.rules の coinsFor と合わせる）
+    // 正しい文字を1つ受けるごとに LETTERS_CHAR_COIN コイン、「Chatter」が1単語そろうごとにさらに LETTERS_COIN コイン（1回で最大 LETTERS_MAX 単語分 = 350文字まで）。
+    // スコア（記録）は受け止めた正しい文字の数。単語の数はその 1/7（切り捨て）。記録は users/{id}/games/letters（firestore.rules の coinsFor と合わせる）
     // ============================================================
     const LETTERS_ID = "letters";
     const LETTERS_WORD = "Chatter";
-    const LETTERS_COIN = 1000;
+    const LETTERS_CHAR_COIN = 100; // 正しい文字1つ
+    const LETTERS_COIN = 1000; // 1単語そろったとき
     const LETTERS_MAX = 50; // 1回でコインになる単語の数の上限（firestore.rules の coinsFor と合わせる）
-    const lettersCoins = (words) => LETTERS_COIN * Math.min(words, LETTERS_MAX);
+    // n：受け止めた正しい文字の数
+    const lettersCoins = (n) => {
+      const m = Math.min(n, LETTERS_MAX * LETTERS_WORD.length);
+      return LETTERS_CHAR_COIN * m + LETTERS_COIN * Math.floor(m / LETTERS_WORD.length);
+    };
     let logoTaps = 0, logoTapAt = 0, logoBusy = false, lettersGame = null;
 
     function tapLogo() {
@@ -26681,7 +26687,7 @@ draw();
       basket.x = basket.tx = W / 2;
       const accent = `rgb(${getComputedStyle(document.documentElement).getPropertyValue("--c-p-indigo-600").trim() || "79 70 229"})`;
       let mode = "ready"; // ready：始める前 / play：遊んでいる / over：ゲームオーバー
-      let items = [], parts = [], pops = [], idx = 0, words = 0, lives = 3, spawnIn = 0.5, flash = 0, shake = 0, cheer = 0, raf = 0, last = null;
+      let items = [], parts = [], pops = [], idx = 0, words = 0, got = 0, lives = 3, spawnIn = 0.5, flash = 0, shake = 0, cheer = 0, raf = 0, last = null;
       const keys = { l: false, r: false };
       const byOf = () => H - basket.h - 18; // 受け皿の上の端
 
@@ -26689,7 +26695,7 @@ draw();
         const set = (id, html) => { const el = root.querySelector(id); if (el) el.innerHTML = html; };
         set("#letters-lives", "❤️".repeat(lives) + "🤍".repeat(3 - lives));
         set("#letters-words", words.toLocaleString());
-        set("#letters-coins", lettersCoins(words).toLocaleString());
+        set("#letters-coins", lettersCoins(got).toLocaleString());
         set("#letters-word", [...LETTERS_WORD].map((ch, i) =>
           `<span class="lt-slot ${i < idx ? "lt-done" : i === idx ? "lt-next" : "lt-todo"}">${i <= idx ? ch : "＿"}</span>`).join(""));
       };
@@ -26700,14 +26706,15 @@ draw();
           <div class="lt-card">
             <div class="text-4xl">💬</div>
             <p class="mt-2 font-bold text-lg">「Chatter」の順に受け止めよう</p>
-            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .8)">違う文字を受けるとハートが減ります<br />1単語そろうごとに 🪙 ${LETTERS_COIN.toLocaleString()}</p>
+            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .8)">違う文字を受けるとハートが減ります<br />1文字ごとに 🪙 ${LETTERS_CHAR_COIN}、「Chatter」完成で 🪙 ${LETTERS_COIN.toLocaleString()}</p>
             <button type="button" data-lt="start" class="lt-btn mt-4">スタート</button>
           </div>` : `
           <div class="lt-card">
             <p class="font-bold text-2xl">ゲームオーバー</p>
             <p class="mt-3 text-sm" style="color: rgb(255 255 255 / .85)">完成させた単語</p>
             <p class="text-4xl font-bold tabular-nums">${words.toLocaleString()}</p>
-            <p class="mt-2 text-sm">🪙 <b class="tabular-nums">${lettersCoins(words).toLocaleString()}</b> 枚ゲット${words > LETTERS_MAX ? `（${LETTERS_MAX}単語分まで）` : ""}</p>
+            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .85)">受け止めた文字 ${got.toLocaleString()}</p>
+            <p class="mt-2 text-sm">🪙 <b class="tabular-nums">${lettersCoins(got).toLocaleString()}</b> 枚ゲット${words > LETTERS_MAX ? `（${LETTERS_MAX}単語分まで）` : ""}</p>
             <div class="mt-5 flex gap-2 justify-center">
               <button type="button" data-lt="start" class="lt-btn">もう一度</button>
               <button type="button" data-lt="close" class="lt-btn lt-ghost">閉じる</button>
@@ -26719,14 +26726,14 @@ draw();
       showPanel();
 
       const finish = () => {
-        if (words <= 0 || !state.me) return;
-        const me = state.me, n = words;
+        if (got <= 0 || !state.me) return;
+        const me = state.me, n = got;
         saveHiddenGame(LETTERS_ID, n, lettersCoins(n))
-          .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（${Math.min(n, LETTERS_MAX)}単語 × ${LETTERS_COIN.toLocaleString()}枚）`); })
+          .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！`); })
           .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
       };
       const start = () => {
-        items = []; parts = []; pops = []; idx = 0; words = 0; lives = 3; spawnIn = 0.5; flash = 0; shake = 0; cheer = 0;
+        items = []; parts = []; pops = []; idx = 0; words = 0; got = 0; lives = 3; spawnIn = 0.5; flash = 0; shake = 0; cheer = 0;
         mode = "play";
         document.activeElement?.blur?.();
         hud();
@@ -26759,14 +26766,16 @@ draw();
         const by = byOf();
         if (it.ch === LETTERS_WORD[idx]) {
           idx++;
+          got++;
           burst(it.x, by, 6, "#ffffff");
+          if (idx < LETTERS_WORD.length) pops.push({ x: it.x, y: by - 20, a: 1, text: `+${LETTERS_CHAR_COIN}` });
           if (idx === LETTERS_WORD.length) {
             idx = 0;
             words++;
             cheer = 1.2;
             burst(basket.x, by, 14, null, [...LETTERS_WORD]);
             for (let i = 0; i < 4; i++) burst(Math.random() * W, H * 0.45, 10, CONFETTI[i]);
-            pops.push({ x: basket.x, y: by - 30, a: 1, text: `+${LETTERS_COIN.toLocaleString()}` });
+            pops.push({ x: basket.x, y: by - 30, a: 1, text: `+${(LETTERS_CHAR_COIN + LETTERS_COIN).toLocaleString()}` });
           }
         } else {
           lives--;
