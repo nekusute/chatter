@@ -26197,7 +26197,7 @@ draw();
       ]],
       ["第6条（Cookie 等）", [
         // 「ブラウザ」はミニゲーム（openRunner）の隠しボタン。文章と見分けがつかないようにしている
-        `本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いの<button type="button" data-action="open-runner" tabindex="-1" style="all:unset;cursor:text">ブラウザ</button>に保存します。`,
+        `本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いの<button type="button" data-action="open-runner" tabindex="-1" style="all:unset;cursor:text;font-size:1.1em">ブラウザ</button>に保存します。`,
         "保存された設定は、お使いのブラウザに保存されているため、お使いのブラウザでのみ利用されます。お使いでないブラウザでは利用されません。",
       ]],
       ["第7条（安全管理）", [
@@ -26552,7 +26552,7 @@ draw();
 
     // ============================================================
     // 隠しミニゲーム「Chatter タイピング落とし」：左上のロゴ（アイコン・「Chatter」の文字）を5回続けて押すと開く（間が1.5秒あいたら数え直し）。
-    // 1〜4回目はロゴが揺れ（だんだん強く）、5回目で小刻みに震えてから、ロゴの位置からテーマカラーの円が画面いっぱいに広がり、その上にゲームを出す。
+    // 1〜4回目は何も起こらず、5回目で小刻みに震えてから、ロゴの位置からテーマカラーの円が画面いっぱいに広がり、その上にゲームを出す。
     // 閉じると円が縮んでロゴに戻る。prefers-reduced-motion のときは揺れ・広がりを省く。
     // 落ちてくる C h a t t e r の文字を、受け皿で「Chatter」の順に受け止める。違う文字を受けるとライフが1減る（3つ）。取り逃しは何もなし。
     // 1単語そろうごとに LETTERS_COIN コイン（1回で最大 LETTERS_MAX 単語分）。記録は users/{id}/games/letters（firestore.rules の coinsFor と合わせる）
@@ -26571,18 +26571,7 @@ draw();
       logoTaps = now - logoTapAt >= 1500 ? 1 : logoTaps + 1;
       logoTapAt = now;
       const rm = reducedMotion();
-      if (logoTaps < 5) {
-        if (rm) return;
-        const a = 1.5 + logoTaps * 1.5; // 押すたびに少しずつ強く揺れる
-        logo.animate([
-          { transform: "none" },
-          { transform: `translateX(${-a / 2}px) rotate(${-a}deg)` },
-          { transform: `translateX(${a / 2}px) rotate(${a}deg)` },
-          { transform: `rotate(${-a / 2}deg)` },
-          { transform: "none" },
-        ], { duration: 240 + logoTaps * 40, easing: "ease-out" });
-        return;
-      }
+      if (logoTaps < 5) return; // 1〜4回目は何も起こさない（5回目で初めて震える）
       logoTaps = 0;
       logoBusy = true;
       if (rm) { openLetters(); return; }
