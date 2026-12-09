@@ -15018,10 +15018,19 @@ draw();
   }
 
   // ---------- 3段クルーン ----------
-  // 皿 i（0〜2）の玉：{ stage, hit（結果）, hole（かかる穴）, tease（当たり穴にかかってから弾かれる）, t, dur, a0, turns }
-  // 動き：皿を回る（dur）→ 穴にかかって縁を回る（HANG）→ 当たりは穴に落ちて次の段へ（SINK）、外れは弾かれる（KICK）
-  const HANG = [700, 900, 1500], SINK = 380, KICK = 520;
-  const dishTotal = (b) => b.dur + HANG[b.stage] + (b.hit ? SINK : KICK);
+  // 皿 i（0〜2）の玉：{ stage, hit（結果）, path（かかる穴の順。[{ hole, dir, steps }]）, tease（当たり穴にかかってから風で飛ばされる）, t, dur, a0, turns }
+  // 動き：皿を回る（dur）→ 穴にかかって縁を回る（HANG）→ 穴に落ちる（SINK）。当たりは次の段へ、外れはそこで終わり。
+  //   外れの穴で回っているときは、19/20 でそのまま落ち、1/20 で風に飛ばされて別の外れの穴へ（WIND）。そこでまた同じように決まる。
+  //   焦らしは当たり穴で回ったあと、必ず風に飛ばされて外れの穴へ。結果（当たり・外れ）は皿に入るときに決まっていて、風は見た目だけ
+  const HANG = [700, 900, 1500], SINK = 380, WIND = 620, WIND_P = 1 / 20;
+  const dishTotal = (b) => b.dur + b.path.length * HANG[b.stage] + (b.path.length - 1) * WIND + SINK;
+  // 外れの穴 h から、風で 1〜2 穴となりの外れの穴へ（当たり穴 0 は飛ばす）
+  function windTo(i, h) {
+    const n = HOLES[i], dir = Math.random() < 0.5 ? 1 : -1;
+    let steps = 1 + Math.floor(Math.random() * 2);
+    if ((((h + dir * steps) % n) + n) % n === 0) steps++;
+    return { hole: (((h + dir * steps) % n) + n) % n, dir, steps };
+  }
   let dishBalls = [], wait3 = [];
   const dishGeo = (i) => { const r = Math.min(KW / 6.6, KH * 0.42); return [KW * (0.17 + i * 0.33), KH * 0.5, r]; };
   const holeAngle = (i, k) => Math.PI / 2 + (k * Math.PI * 2) / HOLES[i]; // 当たり穴（k = 0）はいちばん下
@@ -15039,7 +15048,12 @@ draw();
     const tease = !hit && Math.random() < [0.12, 0.2, 0.4][i];
     if (tease) hole = 0;
     const dur = [1300, 1900, 3600][i] + Math.random() * 300;
-    dishBalls.push({ stage: i, hit, hole, tease, t: 0, dur, a0: Math.random() * Math.PI * 2, turns: 2 + Math.floor(Math.random() * 2) + i, said: false });
+    const path = [{ hole, dir: 0, steps: 0 }];
+    if (!hit) {
+      if (tease) path.push(windTo(i, 0));
+      while (path.length < 6 && Math.random() < WIND_P) path.push(windTo(i, path[path.length - 1].hole));
+    }
+    dishBalls.push({ stage: i, hit, path, tease, t: 0, dur, a0: Math.random() * Math.PI * 2, turns: 2 + Math.floor(Math.random() * 2) + i, said: false, seg: 0 });
     if (i === 2) {
       $('machine').classList.add('tense'); cutin(jpQ() && pot ? `ザワ…ザワ…　当たれば ${fmt(pot)}枚（${fmt(pot * NC)}コイン）` : 'ザワ…ザワ…', '最終関門', false); sfx.zawa();
     }
@@ -15048,43 +15062,59 @@ draw();
     for (let k = dishBalls.length - 1; k >= 0; k--) {
       const b = dishBalls[k];
       b.t += dt * 1000;
-      if (b.stage === 2 && !b.said && b.t > b.dur && (b.hit || b.tease)) { b.said = true; cutin('', '落ちるっ…！', false); sfx.tension(); }
+      // 3段目で当たり穴にかかったとき：外れ（焦らし）は「落ちるっ…！」、当たりは別のカットイン（金色）
+      if (b.stage === 2 && !b.said && b.t > b.dur && (b.hit || b.tease)) {
+        b.said = true;
+        if (b.hit) cutin('沼の底が…', '抜けるっ…！！', true); else cutin('', '落ちるっ…！', false);
+        sfx.tension();
+      }
+      // 風に飛ばされた瞬間の音
+      if (b.path.length > 1 && b.t > b.dur) {
+        const seg = Math.min(b.path.length - 1, Math.floor((b.t - b.dur + WIND) / (HANG[b.stage] + WIND)));
+        if (seg > b.seg && b.t - b.dur > seg * HANG[b.stage] + (seg - 1) * WIND) { b.seg = seg; sfx.wind(); if (b.stage === 2) log(seg === 1 && b.tease ? '3段目：当たり穴から風で飛ばされた…' : '3段目：風で別の穴へ…', 'big'); }
+      }
       if (b.t >= dishTotal(b)) { dishBalls.splice(k, 1); finishDish(b); }
     }
   }
   // 位置と大きさの倍率 [x, y, scale]
   function dishPos(b) {
-    const [cx, cy, R] = dishGeo(b.stage);
-    const hr = R * 0.62, land = holeAngle(b.stage, b.hole);
-    const hx = cx + Math.cos(land) * hr, hy = cy + Math.sin(land) * hr;
+    const [cx, cy, R] = dishGeo(b.stage), n = HOLES[b.stage];
+    const hr = R * 0.62, step = (Math.PI * 2) / n;
+    const at = (a, r, sc = 1) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r, sc];
+    const first = holeAngle(b.stage, b.path[0].hole);
     if (b.t < b.dur) {
       const f = b.t / b.dur, e = 1 - Math.pow(1 - f, 2.2);
-      const end = land + Math.PI * 2 * b.turns;
+      const end = first + Math.PI * 2 * b.turns;
       let start = b.a0; while (start > end) start -= Math.PI * 2;
-      const a = start + (end - start) * e, r = R * 0.9 - (R * 0.9 - hr) * Math.pow(f, 1.6);
-      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1];
+      return at(start + (end - start) * e, R * 0.9 - (R * 0.9 - hr) * Math.pow(f, 1.6));
     }
-    const hang = HANG[b.stage], u = b.t - b.dur;
-    if (u < hang) {
-      // 穴の縁をくるくる回る。だんだん小さく速く（落ちそうで落ちない）
-      const f = u / hang, rr = R * 0.07 * (1 - f * 0.55), a = land + Math.PI + u / (70 - f * 35);
-      return [hx + Math.cos(a) * rr, hy + Math.sin(a) * rr, 1];
+    const hang = HANG[b.stage];
+    let u = b.t - b.dur;
+    for (let j = 0; j < b.path.length; j++) {
+      const land = holeAngle(b.stage, b.path[j].hole);
+      const hx = cx + Math.cos(land) * hr, hy = cy + Math.sin(land) * hr;
+      if (u < hang) {
+        // 穴の縁をくるくる回る。だんだん小さく速く（落ちそうで落ちない）
+        const f = u / hang, rr = R * 0.07 * (1 - f * 0.55), a = land + Math.PI + u / (70 - f * 35);
+        return [hx + Math.cos(a) * rr, hy + Math.sin(a) * rr, 1];
+      }
+      u -= hang;
+      if (j === b.path.length - 1) {
+        // 穴に吸い込まれる
+        return [hx, hy, Math.max(0.05, 1 - Math.min(1, u / SINK))];
+      }
+      if (u < WIND) {
+        // 風に飛ばされて、皿の上を跳ねながら次の穴へ
+        const nx = b.path[j + 1], f = u / WIND, g = 1 - Math.pow(1 - f, 2);
+        return at(land + nx.dir * nx.steps * step * g, hr + Math.sin(f * Math.PI) * R * 0.16);
+      }
+      u -= WIND;
     }
-    const v = u - hang;
-    if (b.hit) {
-      // 穴に吸い込まれる
-      const f = Math.min(1, v / SINK);
-      return [hx, hy, Math.max(0.05, 1 - f)];
-    }
-    // 弾かれて皿の上を跳ねる
-    const f = Math.min(1, v / KICK), dir = b.kickDir || (b.kickDir = Math.random() < 0.5 ? 1 : -1);
-    const a = land + dir * (Math.PI * 2 / HOLES[b.stage]) * 1.3 * f;
-    const r = hr + Math.sin(f * Math.PI) * R * 0.18 - (hr - R * 0.4) * f;
-    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1 - f * 0.35];
+    return at(first, hr);
   }
   function finishDish(b) {
     const i = b.stage;
-    if (b.tease) { achieve('nu-tease'); if (i === 2) log('3段目：当たり穴から弾かれた…', 'big'); }
+    if (b.tease) achieve('nu-tease');
     if (i === 2) $('machine').classList.remove('tense');
     if (!b.hit) {
       sfx.miss();
@@ -15154,8 +15184,8 @@ draw();
     launch();
     return true;
   }
-  // 射出の間隔（ms）：10発・連打は FIRE_GAP ごと、オートは AUTO_GAP ごと（約11発/秒）。玉の速さ：レール1区間 RAIL_MS、釘1段 PIN_MS
-  const FIRE_GAP = 55, AUTO_GAP = 90, RAIL_MS = 12, PIN_MS = 42;
+  // 射出の間隔（ms）：10発・連打は FIRE_GAP ごと（約18発/秒）、オートは AUTO_GAP ごと（50発/秒。10発の連打より速い）。玉の速さ：レール1区間 RAIL_MS、釘1段 PIN_MS
+  const FIRE_GAP = 55, AUTO_GAP = 20, RAIL_MS = 12, PIN_MS = 42;
   let fireClock = 0, autoClock = 0;
   function stepFire(dt) {
     fireClock -= dt * 1000; autoClock -= dt * 1000;
@@ -15163,9 +15193,15 @@ draw();
       if (fireOne()) { queue--; fireClock = FIRE_GAP; } else queue = 0;
       update();
     }
-    if (auto && queue === 0 && autoClock <= 0) {
-      if (!canFire()) { auto = false; if (ready && balls <= 0) setMsg('玉がなくなりました。専用コインを買ってください', 'warn'); update(); }
-      else { queue = 1; autoClock = AUTO_GAP; }
+    // オートは FIRE_GAP を待たずに直接打つ（1コマで遅れた分は、まとめて最大3発まで）
+    if (auto && queue === 0) {
+      let k = 0;
+      if (autoClock < -AUTO_GAP * 3) autoClock = -AUTO_GAP * 3;
+      while (auto && autoClock <= 0 && k < 3) {
+        if (!fireOne()) { auto = false; if (ready && balls <= 0) setMsg('玉がなくなりました。専用コインを買ってください', 'warn'); }
+        autoClock += AUTO_GAP; k++;
+      }
+      if (k) update();
     }
   }
   function shoot(n) { if (!canFire()) return; queue = Math.min(30, queue + n); if (fireClock > FIRE_GAP) fireClock = 0; }
@@ -15233,6 +15269,7 @@ draw();
     pin: () => { const t = performance.now(); if (t - pinAt < 30) return; pinAt = t; tone(2400 + Math.random() * 600, 0.02, 'triangle', 0.012); },
     hit: (i) => [784, 988, 1319].slice(0, 2 + i).forEach((f, k) => tone(f, 0.09, 'square', 0.035, k * 0.07)),
     miss: () => tone(196, 0.12, 'triangle', 0.025),
+    wind: () => { tone(520, 0.08, 'sine', 0.02); setTimeout(() => tone(380, 0.12, 'sine', 0.018), 60); },
     zawa: () => { for (let k = 0; k < 6; k++) tone(90 + Math.random() * 40, 0.25, 'sawtooth', 0.02, k * 0.18); },
     tension: () => tone(440, 0.9, 'sawtooth', 0.03, 0, 880),
     chip: () => [880, 1175].forEach((f, k) => tone(f, 0.06, 'square', 0.03, k * 0.05)),
@@ -26197,7 +26234,7 @@ draw();
       ]],
       ["第6条（Cookie 等）", [
         // 「ブラウザ」はミニゲーム（openRunner）の隠しボタン。文章と見分けがつかないようにしている
-        `本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いの<button type="button" data-action="open-runner" tabindex="-1" style="all:unset;cursor:text;font-size:1.1em">ブラウザ</button>に保存します。`,
+        `本サービスは、テーマ・フォント・最近使った絵文字などの設定を、お使いの<button type="button" data-action="open-runner" tabindex="-1" style="all:unset;cursor:text;font-size:1.25em">ブラウザ</button>に保存します。`,
         "保存された設定は、お使いのブラウザに保存されているため、お使いのブラウザでのみ利用されます。お使いでないブラウザでは利用されません。",
       ]],
       ["第7条（安全管理）", [
@@ -26688,12 +26725,17 @@ draw();
       const accent = `rgb(${getComputedStyle(document.documentElement).getPropertyValue("--c-p-indigo-600").trim() || "79 70 229"})`;
       let mode = "ready"; // ready：始める前 / play：遊んでいる / over：ゲームオーバー
       let items = [], parts = [], pops = [], idx = 0, words = 0, got = 0, lives = 3, spawnIn = 0.5, flash = 0, shake = 0, cheer = 0, raf = 0, last = null;
+      // 演出用：rings 広がる輪 / zooms 取った文字が大きくなって消える / fws 時間差の花火 / hype・bounce 1文字ごとの盛り上がり
+      // tension 単語の進み具合で下からの光が強まる / glow 完成時の白い光 / fountain 完成時に両下から吹き出す紙吹雪
+      let rings = [], zooms = [], fws = [], hype = 0, bounce = 0, tension = 0, glow = 0, fountain = 0, spin = 0;
+      const LIVES_START = 3, LIVES_MAX = 5; // 完成でハートが1つ増える（最大5）
+      const rmFx = reducedMotion(); // 動きを減らす設定のときは揺れ・フラッシュを抑える
       const keys = { l: false, r: false };
       const byOf = () => H - basket.h - 18; // 受け皿の上の端
 
       const hud = () => {
         const set = (id, html) => { const el = root.querySelector(id); if (el) el.innerHTML = html; };
-        set("#letters-lives", "❤️".repeat(lives) + "🤍".repeat(3 - lives));
+        set("#letters-lives", "❤️".repeat(lives) + "🤍".repeat(Math.max(0, LIVES_START - lives)));
         set("#letters-words", words.toLocaleString());
         set("#letters-coins", lettersCoins(got).toLocaleString());
         set("#letters-word", [...LETTERS_WORD].map((ch, i) =>
@@ -26706,7 +26748,7 @@ draw();
           <div class="lt-card">
             <div class="text-4xl">💬</div>
             <p class="mt-2 font-bold text-lg">「Chatter」の順に受け止めよう</p>
-            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .8)">違う文字を受けるとハートが減ります<br />1文字ごとに 🪙 ${LETTERS_CHAR_COIN}、「Chatter」完成で 🪙 ${LETTERS_COIN.toLocaleString()}</p>
+            <p class="mt-1 text-sm" style="color: rgb(255 255 255 / .8)">違う文字を受けるとハートが減ります<br />1文字ごとに 🪙 ${LETTERS_CHAR_COIN}、「Chatter」完成で 🪙 ${LETTERS_COIN.toLocaleString()}<br />完成するとハートが1つ増えます（最大${LIVES_MAX}つ）</p>
             <button type="button" data-lt="start" class="lt-btn mt-4">スタート</button>
           </div>` : `
           <div class="lt-card">
@@ -26733,7 +26775,8 @@ draw();
           .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
       };
       const start = () => {
-        items = []; parts = []; pops = []; idx = 0; words = 0; got = 0; lives = 3; spawnIn = 0.5; flash = 0; shake = 0; cheer = 0;
+        items = []; parts = []; pops = []; idx = 0; words = 0; got = 0; lives = LIVES_START; spawnIn = 0.5; flash = 0; shake = 0; cheer = 0;
+        rings = []; zooms = []; fws = []; hype = 0; bounce = 0; tension = 0; glow = 0; fountain = 0;
         mode = "play";
         document.activeElement?.blur?.();
         hud();
@@ -26747,13 +26790,31 @@ draw();
         finish();
       };
 
+      const pick = (c) => (Array.isArray(c) ? c[Math.floor(Math.random() * c.length)] : c);
+      const addPart = (p) => { if (parts.length < 700) parts.push(p); };
+      // 上向きに弾ける粒（color は色か色の配列。chars を渡すと文字が飛ぶ）
       const burst = (x, y, n, color, chars = null) => {
         for (let i = 0; i < n; i++) {
           const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.3, v = 220 + Math.random() * 320;
-          parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: chars ? "#fff" : color, ch: chars?.[i % chars.length] ?? null, size: chars ? 22 : 4 + Math.random() * 5, rot: 0, vr: (Math.random() - 0.5) * 10 });
+          addPart({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: chars ? "#fff" : pick(color), ch: chars?.[i % chars.length] ?? null, size: chars ? 22 : 4 + Math.random() * 5, rot: 0, vr: (Math.random() - 0.5) * 10 });
         }
       };
+      // 全方向に広がる花火
+      const firework = (x, y, n, colors) => {
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + Math.random() * 0.2, v = 160 + Math.random() * 220;
+          addPart({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.1, g: 260, color: pick(colors), size: 3 + Math.random() * 4, rot: 0, vr: (Math.random() - 0.5) * 8, star: Math.random() < 0.35 });
+        }
+        rings.push({ x, y, r: 6, a: 0.9, w: 3, color: pick(colors), sp: 260 });
+      };
       const CONFETTI = ["#fde047", "#f472b6", "#34d399", "#60a5fa", "#fb923c", "#ffffff"];
+      const HYPE = ["Nice!", "Good!", "Great!", "Super!", "Awesome!", "Amazing!"]; // 1〜6文字目のかけ声（7文字目は完成演出）
+      // HUD の文字枠・ハートを弾ませる（Web Animations。動きを減らす設定では出さない）
+      const popEl = (el, big = false) => {
+        if (!el || rmFx) return;
+        el.animate([{ transform: "scale(1)" }, { transform: `scale(${big ? 1.6 : 1.35}) rotate(${big ? -8 : 0}deg)`, offset: 0.35 }, { transform: "scale(1)" }],
+          { duration: big ? 520 : 360, easing: "cubic-bezier(.3, 1.6, .5, 1)" });
+      };
       const spawn = () => {
         const need = LETTERS_WORD[idx];
         const others = [...new Set(LETTERS_WORD)].filter((ch) => ch !== need);
@@ -26764,18 +26825,37 @@ draw();
       };
       const caught = (it) => {
         const by = byOf();
-        if (it.ch === LETTERS_WORD[idx]) {
+        const ok = it.ch === LETTERS_WORD[idx];
+        if (ok) {
           idx++;
           got++;
-          burst(it.x, by, 6, "#ffffff");
-          if (idx < LETTERS_WORD.length) pops.push({ x: it.x, y: by - 20, a: 1, text: `+${LETTERS_CHAR_COIN}` });
+          // 1文字ごと：輪・色つきの粒・文字が大きく広がる・受け皿が弾む・かけ声（後ろの文字ほど派手に）
+          const lv = idx;
+          hype = 1;
+          bounce = 1;
+          rings.push({ x: it.x, y: by, r: 8, a: 1, w: 3 + lv * 0.6, color: "#fde047", sp: 200 + lv * 30 });
+          burst(it.x, by, 8 + lv * 3, CONFETTI);
+          zooms.push({ ch: it.ch, x: it.x, y: by - 6, t: 0 });
+          if (lv >= 4) rings.push({ x: it.x, y: by, r: 4, a: 0.8, w: 2, color: "#ffffff", sp: 340 });
+          if (!rmFx) shake = Math.max(shake, 0.06 + lv * 0.02);
+          if (idx < LETTERS_WORD.length) pops.push({ x: it.x, y: by - 22, a: 1, text: `${HYPE[lv - 1]} +${LETTERS_CHAR_COIN}`, size: 15 + lv * 1.5 });
           if (idx === LETTERS_WORD.length) {
+            // 完成：ド派手に。大きな「Chatter!!」・光の帯・白いフラッシュ・花火・紙吹雪の噴水・ハート+1
             idx = 0;
             words++;
-            cheer = 1.2;
+            cheer = 1.9;
+            spin = 0;
+            glow = rmFx ? 0.4 : 1;
+            fountain = 1.3;
+            if (!rmFx) shake = 0.5;
+            const gain = lives < LIVES_MAX;
+            lives = Math.min(LIVES_MAX, lives + 1);
             burst(basket.x, by, 14, null, [...LETTERS_WORD]);
-            for (let i = 0; i < 4; i++) burst(Math.random() * W, H * 0.45, 10, CONFETTI[i]);
-            pops.push({ x: basket.x, y: by - 30, a: 1, text: `+${(LETTERS_CHAR_COIN + LETTERS_COIN).toLocaleString()}` });
+            for (let i = 0; i < 6; i++) fws.push({ t: 0.12 + i * 0.16, x: W * (0.15 + Math.random() * 0.7), y: H * (0.15 + Math.random() * 0.35) });
+            rings.push({ x: basket.x, y: by, r: 10, a: 1, w: 8, color: "#fde047", sp: 520 });
+            rings.push({ x: basket.x, y: by, r: 4, a: 1, w: 4, color: "#f472b6", sp: 380 });
+            pops.push({ x: basket.x, y: by - 34, a: 1.4, text: `+${(LETTERS_CHAR_COIN + LETTERS_COIN).toLocaleString()}`, size: 26 });
+            pops.push({ x: basket.x, y: by - 62, a: 1.6, text: gain ? "❤️ +1" : "❤️ MAX", size: 20 });
           }
         } else {
           lives--;
@@ -26786,6 +26866,16 @@ draw();
           if (lives <= 0) { hud(); over(); return; }
         }
         hud();
+        if (!ok || rmFx) return;
+        const slots = root.querySelectorAll("#letters-word .lt-slot");
+        if (idx > 0) { popEl(slots[idx - 1]); return; }
+        // 完成：文字枠を順に波打たせ、ハートと盤面を弾ませる
+        slots.forEach((el, i) => el.animate([{ transform: "none" }, { transform: "translateY(-14px) scale(1.25)", offset: 0.4 }, { transform: "none" }],
+          { duration: 520, delay: i * 55, easing: "cubic-bezier(.3, 1.6, .5, 1)" }));
+        popEl(root.querySelector("#letters-lives"), true);
+        popEl(root.querySelector("#letters-coins"), true);
+        field.animate([{ transform: "scale(1)", filter: "brightness(1)" }, { transform: "scale(1.025)", filter: "brightness(1.35) saturate(1.3)", offset: 0.25 }, { transform: "scale(1)", filter: "brightness(1)" }],
+          { duration: 700, easing: "ease-out" });
       };
 
       const update = (dt) => {
@@ -26814,13 +26904,32 @@ draw();
           }
           items = items.filter((it) => !it.hit && it.y - S / 2 < H);
         }
-        for (const p of parts) { p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt * 0.9; }
+        // 完成時の花火（時間差）と、両下から吹き出す紙吹雪
+        for (const f of fws) { f.t -= dt; if (f.t <= 0) firework(f.x, f.y, 26, CONFETTI); }
+        fws = fws.filter((f) => f.t > 0);
+        if (fountain > 0) {
+          fountain -= dt;
+          for (const side of [0, 1]) for (let i = 0; i < 3; i++) {
+            const a = side ? -Math.PI / 2 - 0.25 - Math.random() * 0.35 : -Math.PI / 2 + 0.25 + Math.random() * 0.35, v = 520 + Math.random() * 260;
+            addPart({ x: side ? W - 6 : 6, y: H, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.2, color: pick(CONFETTI), size: 5 + Math.random() * 5, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14 });
+          }
+        }
+        for (const p of parts) { p.vy += (p.g ?? 900) * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt * 0.9; }
         parts = parts.filter((p) => p.life > 0 && p.y < H + 40);
         for (const p of pops) { p.y -= 50 * dt; p.a -= dt * 1.2; }
         pops = pops.filter((p) => p.a > 0);
+        for (const r of rings) { r.r += r.sp * dt; r.a -= dt * 1.8; }
+        rings = rings.filter((r) => r.a > 0);
+        for (const z of zooms) z.t += dt;
+        zooms = zooms.filter((z) => z.t < 0.55);
+        tension += ((mode === "play" ? idx / LETTERS_WORD.length : 0) - tension) * Math.min(1, dt * 6);
         flash = Math.max(0, flash - dt * 3);
         shake = Math.max(0, shake - dt);
         cheer = Math.max(0, cheer - dt);
+        hype = Math.max(0, hype - dt * 2.5);
+        bounce = Math.max(0, bounce - dt * 4);
+        glow = Math.max(0, glow - dt * 2.2);
+        spin += dt;
       };
 
       const roundBox = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
@@ -26828,6 +26937,30 @@ draw();
         ctx.clearRect(0, 0, W, H);
         ctx.save();
         if (shake > 0) ctx.translate((Math.random() - 0.5) * 10 * shake, (Math.random() - 0.5) * 6 * shake);
+        // テンション：そろうほど下から黄色い光が強くなる（1文字取った瞬間はさらに明るく）
+        const heat = Math.min(1, tension * 0.75 + hype * 0.35);
+        if (heat > 0.01) {
+          const g = ctx.createRadialGradient(basket.x, H, 10, basket.x, H, Math.max(W, H) * (0.45 + tension * 0.4));
+          g.addColorStop(0, `rgb(253 224 71 / ${0.5 * heat})`);
+          g.addColorStop(0.5, `rgb(244 114 182 / ${0.22 * heat})`);
+          g.addColorStop(1, "rgb(244 114 182 / 0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(-20, -20, W + 40, H + 40);
+        }
+        // 完成：回る光の帯
+        if (cheer > 0) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, cheer / 0.4) * 0.28;
+          ctx.translate(W / 2, H * 0.38);
+          ctx.rotate(spin * 0.9);
+          ctx.fillStyle = "#fff";
+          const R = Math.max(W, H);
+          for (let i = 0; i < 12; i++) {
+            ctx.rotate(Math.PI / 6);
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(R, -R * 0.09); ctx.lineTo(R, R * 0.09); ctx.fill();
+          }
+          ctx.restore();
+        }
         // 落ちてくる文字
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -26849,9 +26982,16 @@ draw();
         }
         // 受け皿（吹き出し）。中に次の文字を薄く出す
         const by = byOf(), bx = basket.x - basket.w / 2;
-        ctx.shadowColor = "rgb(0 0 0 / .2)";
-        ctx.shadowBlur = 10;
-        ctx.shadowOffsetY = 4;
+        ctx.save();
+        if (bounce > 0) { // 取った瞬間に受け皿がつぶれて弾む
+          const k = Math.sin(bounce * Math.PI) * 0.2;
+          ctx.translate(basket.x, by + basket.h);
+          ctx.scale(1 + k, 1 - k);
+          ctx.translate(-basket.x, -(by + basket.h));
+        }
+        ctx.shadowColor = hype > 0 ? `rgb(253 224 71 / ${0.9 * hype})` : "rgb(0 0 0 / .2)";
+        ctx.shadowBlur = 10 + hype * 22;
+        ctx.shadowOffsetY = hype > 0 ? 0 : 4;
         ctx.fillStyle = "#fff";
         ctx.beginPath();
         ctx.roundRect(bx, by, basket.w, basket.h, 14);
@@ -26867,6 +27007,27 @@ draw();
           ctx.fillText(`つぎ「${LETTERS_WORD[idx]}」`, basket.x, by + basket.h / 2 + 1);
           ctx.globalAlpha = 1;
         }
+        ctx.restore();
+        // 広がる輪
+        for (const r of rings) {
+          ctx.globalAlpha = Math.max(0, r.a);
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = r.w * Math.max(0.3, r.a);
+          ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        // 取った文字が大きくなって消える
+        for (const z of zooms) {
+          const k = z.t / 0.55;
+          ctx.save();
+          ctx.globalAlpha = 1 - k;
+          ctx.translate(z.x, z.y - k * 40);
+          ctx.scale(1 + k * 2.2, 1 + k * 2.2);
+          ctx.fillStyle = "#fde047";
+          ctx.font = "900 26px system-ui, sans-serif";
+          ctx.fillText(z.ch, 0, 0);
+          ctx.restore();
+        }
         // 弾ける文字・紙吹雪
         for (const p of parts) {
           ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
@@ -26876,32 +27037,54 @@ draw();
             ctx.font = `800 ${p.size}px system-ui, sans-serif`;
             ctx.fillText(p.ch, 0, 0);
             ctx.restore();
+          } else if (p.star) {
+            ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+            ctx.beginPath();
+            for (let i = 0; i < 10; i++) { const r = i % 2 ? p.size * 0.45 : p.size * 1.1, a = (i / 10) * Math.PI * 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+            ctx.fill();
+            ctx.restore();
           } else ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size * 0.6);
         }
         ctx.globalAlpha = 1;
         for (const p of pops) {
-          ctx.globalAlpha = Math.max(0, p.a);
-          ctx.fillStyle = p.text.startsWith("+") ? "#fde047" : "#fecaca";
-          ctx.font = "800 16px system-ui, sans-serif";
-          ctx.fillText(p.text, p.x, p.y);
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.a));
+          ctx.fillStyle = p.text.startsWith("ミス") ? "#fecaca" : "#fde047";
+          ctx.strokeStyle = "rgb(0 0 0 / .25)";
+          ctx.lineWidth = 3;
+          ctx.font = `900 ${p.size ?? 16}px system-ui, sans-serif`;
+          const half = ctx.measureText(p.text).width / 2 + 6, px = Math.min(Math.max(p.x, half), W - half); // 端で切れないように
+          ctx.strokeText(p.text, px, p.y);
+          ctx.fillText(p.text, px, p.y);
         }
         ctx.globalAlpha = 1;
-        // 1単語そろったとき
+        // 1単語そろったとき：弾むように大きく出る、金色〜ピンクの「Chatter!!」
         if (cheer > 0) {
-          const k = Math.min(1, cheer / 0.3), sc = 1 + (1.2 - cheer) * 0.25;
+          const t = 1.9 - cheer, k = Math.min(1, cheer / 0.35);
+          const sc = t < 0.35 ? 0.3 + (t / 0.35) * 1.1 : 1.4 - Math.min(0.25, (t - 0.35) * 0.6) + Math.sin(t * 14) * 0.03 * Math.max(0, 1 - t);
           ctx.save();
           ctx.globalAlpha = k;
           ctx.translate(W / 2, H * 0.38);
+          ctx.rotate(Math.sin(t * 9) * 0.06 * Math.max(0, 1 - t));
           ctx.scale(sc, sc);
+          ctx.font = "900 44px system-ui, sans-serif";
+          const gr = ctx.createLinearGradient(-110, -24, 110, 24);
+          gr.addColorStop(0, "#fde047"); gr.addColorStop(0.5, "#ffffff"); gr.addColorStop(1, "#f472b6");
+          ctx.shadowColor = "rgb(0 0 0 / .3)";
+          ctx.shadowBlur = 14;
+          ctx.lineWidth = 6;
+          ctx.strokeStyle = accent;
+          ctx.strokeText("Chatter!!", 0, 0);
+          ctx.shadowColor = "transparent";
+          ctx.fillStyle = gr;
+          ctx.fillText("Chatter!!", 0, 0);
+          ctx.font = "800 16px system-ui, sans-serif";
           ctx.fillStyle = "#fff";
-          ctx.shadowColor = "rgb(0 0 0 / .25)";
-          ctx.shadowBlur = 12;
-          ctx.font = "900 40px system-ui, sans-serif";
-          ctx.fillText("Chatter!", 0, 0);
+          ctx.fillText(`${words.toLocaleString()} 単語目！`, 0, 38);
           ctx.restore();
         }
         ctx.restore();
         if (flash > 0) { ctx.fillStyle = `rgb(248 113 113 / ${flash * 0.35})`; ctx.fillRect(0, 0, W, H); }
+        if (glow > 0) { ctx.fillStyle = `rgb(255 255 255 / ${glow * 0.55})`; ctx.fillRect(0, 0, W, H); }
       };
       const loop = (now) => {
         raf = requestAnimationFrame(loop);
