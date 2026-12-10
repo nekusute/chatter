@@ -31431,7 +31431,7 @@ draw();
     const PET_MEAL_DIV = 200;     // ごはんの値段 = exp ÷ 200（最低 PET_MEAL_MIN）
     const PET_FULL_MS = 48 * 3600e3; // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
     const PET_NAME_MAX = 20;
-    const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"]];
+    const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"], ["dino", "恐竜"]];
     const PET_HUES = [[0, "あか"], [28, "オレンジ"], [48, "きいろ"], [95, "きみどり"], [150, "みどり"], [190, "みずいろ"], [220, "あお"], [265, "むらさき"], [325, "ピンク"]];
     const PET_STAGES = [[1, "たまご"], [5, "ベビー"], [15, "こども"], [30, "おとな"], [50, "ベテラン"], [75, "王さま"], [100, "伝説"], [150, "神さま"], [180, "宇宙の支配者"]];
     // そのレベルになるのに必要な exp の合計
@@ -31469,6 +31469,7 @@ draw();
         bear: `<circle cx="50" cy="48" r="16" fill="${body}" ${line}/><circle cx="110" cy="48" r="16" fill="${body}" ${line}/><circle cx="50" cy="48" r="7" fill="${light}"/><circle cx="110" cy="48" r="7" fill="${light}"/>`,
         slime: "",
         dragon: `<path d="M56 50 46 22 72 42Z M104 50l10-28-26 20Z" fill="${light}" ${line}/><path d="M74 42l6-16 6 16Z" fill="${dark}"/><path d="M118 118c24 4 28-14 20-24l12-2" fill="none" ${line}/>`,
+        dino: `<path d="M104 132C130 138 146 124 154 100c-16 8-30 4-44 4Z" fill="${body}" ${line}/><path d="M40 58 34 34l24 9Z M58 45l2-25 20 18Z M80 38l20-18 2 25Z M102 43l24-9-6 24Z" fill="hsl(${(h + 180) % 360} ${sat}% 65%)" ${line}/>`,
       }[kind] || "";
       const wings = stage >= 6 || kind === "dragon"
         ? `<path d="M42 100C14 70 6 92 10 116c12-6 20 2 34 2Z M118 100c28-30 36-8 32 16-12-6-20 2-34 2Z" fill="${stage >= 6 ? "#fffbeb" : light}" ${line}/>` : "";
@@ -31483,7 +31484,8 @@ draw();
         : mood === "hungry" ? `<ellipse cx="80" cy="93" rx="5" ry="4" fill="#1e293b"/><path d="M86 95c5 6 3 10 0 10s-4-4 0-10Z" fill="#7dd3fc"/>`
           : `<path d="M72 96q8-8 16 0" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`;
       const cheeks = mood === "happy" ? `<circle cx="50" cy="88" r="6" fill="#fb7185" opacity=".5"/><circle cx="110" cy="88" r="6" fill="#fb7185" opacity=".5"/>` : "";
-      const whisk = kind === "cat" ? `<path d="M28 82l16 3M28 94l16-2M132 82l-16 3M132 94l-16-2" stroke="${dark}" stroke-width="2" stroke-linecap="round"/>` : "";
+      const whisk = kind === "cat" ? `<path d="M28 82l16 3M28 94l16-2M132 82l-16 3M132 94l-16-2" stroke="${dark}" stroke-width="2" stroke-linecap="round"/>`
+        : kind === "dino" ? `<path d="M66 92l4 8 4-8Z M86 92l4 8 4-8Z" fill="#fff" stroke="${dark}" stroke-width="1.5" stroke-linejoin="round"/><circle cx="75" cy="83" r="1.8" fill="${dark}"/><circle cx="85" cy="83" r="1.8" fill="${dark}"/><path d="M50 118c6-2 10 1 11 6M110 118c-6-2-10 1-11 6" fill="none" ${line}/>` : "";
       const face = `<g transform="translate(0 ${y})">${eye}${cheeks}${mouth}</g>${whisk}`;
       const scarf = stage >= 3 ? `<path d="M50 108q30 14 60 0l2 9q-32 14-64 0Z M98 115l14 18-14 2Z" fill="${stage >= 4 ? "#6366f1" : "#f43f5e"}"/>` : "";
       const crownY = kind === "slime" ? 24 : 14;
