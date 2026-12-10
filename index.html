@@ -532,7 +532,8 @@
     /* ---- ペット（petSprite のドット絵と、お世話の画面の部屋） ---- */
     .pt { display: block; background-repeat: no-repeat; background-size: 200% 100%; animation: pt-idle 1s steps(1) infinite; }
     .pt-still { background-size: 100% 100%; animation: none; }
-    .pt-icon { display: inline-block; vertical-align: middle; image-rendering: pixelated; margin-right: .25rem; }
+    .pt-icon { display: inline-block; vertical-align: middle; image-rendering: pixelated; margin-right: .25rem; max-width: none; }
+    .flex > .pt-icon { margin-right: 0; }
     @keyframes pt-idle { 0% { background-position: 0 0; } 50% { background-position: 100% 0; } }
     .pts { position: relative; height: 248px; border-radius: .75rem; overflow: hidden; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
     .pts canvas { display: block; max-width: none; image-rendering: pixelated; }
@@ -20139,7 +20140,7 @@ draw();
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import {
       initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-      doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, orderBy, limit, limitToLast, startAfter,
+      doc, collection, documentId, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, orderBy, limit, limitToLast, startAfter,
       getCountFromServer, onSnapshot, serverTimestamp, writeBatch, runTransaction, arrayUnion, arrayRemove, deleteField, increment,
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
     import {
@@ -23888,6 +23889,7 @@ draw();
           { const el = $("#pet-coins"); if (el) el.textContent = petCoins(walletCoins()); }
           sendSlotConfig();
           showGrantNotice();
+          petAlarm(); // 逃げだしそうなペットがいれば知らせる
           if (achView) renderAchievements(); // カジノの実績の報酬（受け取った・まだの表示）
         },
         (e) => { console.warn(e); state.walletLoaded = true; },
@@ -31470,20 +31472,34 @@ draw();
     };
 
     // ============================================================
-    // ペット（pets/{ユーザーID} = { kind, hue, name, exp, fedAt, createdAt, updatedAt }。ログイン中のだれでも読める）
-    // exp：これまでに使ったコインの合計。コインを減らす書き込み（wallet/main の coins・pet）と同じ取引で増やす（firestore.rules の match /pets と合わせる）。
-    // レベルに上限はなく、次のレベルに必要なコインは 1 レベルごとに PET_GROWTH 倍になる。
-    // ごはん（満腹にする）の値段も exp に比例して上がる（PET_MEAL_DIV）。放っておくとお腹がすくだけで、レベルは下がらない
+    // ペット（pets/{ID} = { kind, hue, name, exp, fedAt, love, fat, stock, eaten, createdAt, updatedAt }。ログイン中のだれでも読める）
+    // ID：1匹目は飼い主のユーザーID、2匹目からは「ユーザーID.番号」（PET_SLOTS 匹まで）。
+    // exp：これまでに使ったコインの合計。コインを減らす書き込み（wallet/main の coins・pet・petId）と同じ取引で増やす（firestore.rules の match /pets と合わせる）。
+    // レベルに上限はなく、次のレベルに必要なコインは 1 レベルごとに PET_GROWTH 倍になる。ごはんの値段も exp に比例して上がる（PET_MEAL_DIV）。
+    // 買いだめ（stock）を食べる・おなかがすく・逃げだすのは、その時刻に書き込むのではなく、読むたびに petNow が時刻から計算する。
+    // （だから、飼い主がログインしていなくても進み、ほかの人からも同じように見える。結果は、飼い主が次に何かしたときに保存する）
+    // eaten などが無いのは、この仕組みができる前からいるペット（最初にごはんをあげるまで逃げない）
     // ============================================================
+    const PET_SLOTS = 20;         // 飼える数
     const PET_ADOPT = 1000;       // 迎える値段
     const PET_CHANGE = 10000;     // 種類・色を変える値段
     const PET_BASE = 500;         // Lv.1 → 2 に必要なコイン
     const PET_GROWTH = 1.15;
-    const PET_MEAL_MIN = 100;
-    const PET_MEAL_DIV = 200;     // ごはんの値段 = exp ÷ 200（最低 PET_MEAL_MIN）
-    const PET_FULL_MS = 48 * 3600e3; // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
+    const PET_MEAL_MIN = 50, PET_MEAL_MAX = 10000;
+    const PET_MEAL_DIV = 400;     // ごはん1食の値段 = exp ÷ 400（PET_MEAL_MIN〜PET_MEAL_MAX）。1食で満腹度が半分回復する
+    const PET_GIVE_MIN = 100;     // コインをあげる最低の数（ごはん2食分以上なら満腹にもなる）
+    const PET_FULL_MS = 48 * 3600e3;  // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
+    const PET_FAT_MS = 32 * 3600e3;   // 太りすぎのとき（おなかが早くすく）
+    const PET_LIMIT_MS = 48 * 3600e3; // 空腹になってから逃げだすまでの時間
+    const PET_BACK_MIN = 1000, PET_BACK_MAX = 1000000, PET_BACK_DIV = 20; // 連れもどす値段 = exp ÷ 20（PET_BACK_MIN〜PET_BACK_MAX）
+    const PET_STOCK_MAX = 60;     // 買いだめできる数
+    const PET_HATE = 10;          // なつき度（0〜100。はじめは50）がこれより下なら、きらわれていて好物しか食べない
+    const PET_FAT = [40, 80];     // 体重（0〜100）がこれ以上で、ぽっちゃり・太りすぎ
     const PET_NAME_MAX = 20;
-    const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"], ["dino", "恐竜"]];
+    const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"], ["dino", "恐竜"], ["fish", "魚"], ["bird", "鳥"]];
+    const PET_FOODS = [["rice", "おにぎり"], ["meat", "おにく"], ["fish", "おさかな"], ["carrot", "にんじん"], ["apple", "りんご"], ["honey", "はちみつ"], ["seed", "たね"], ["worm", "ミミズ"], ["chili", "とうがらし"]];
+    // 種類ごとの [好物, 苦手]
+    const PET_TASTE = { cat: ["fish", "apple"], dog: ["meat", "chili"], rabbit: ["carrot", "meat"], bear: ["honey", "worm"], slime: ["apple", "rice"], dragon: ["chili", "seed"], dino: ["meat", "carrot"], fish: ["worm", "fish"], bird: ["seed", "honey"] };
     const PET_HUES = [[0, "あか"], [28, "オレンジ"], [48, "きいろ"], [95, "きみどり"], [150, "みどり"], [190, "みずいろ"], [220, "あお"], [265, "むらさき"], [325, "ピンク"]];
     const PET_STAGES = [[1, "たまご"], [5, "ベビー"], [15, "こども"], [30, "おとな"], [50, "ベテラン"], [75, "王さま"], [100, "伝説"], [150, "神さま"], [180, "宇宙の支配者"]];
     // そのレベルになるのに必要な exp の合計
@@ -31494,17 +31510,63 @@ draw();
       return lv;
     }
     const petStage = (lv) => PET_STAGES.findLastIndex(([need]) => lv >= need);
-    const petMeal = (exp) => Math.max(PET_MEAL_MIN, Math.ceil(exp / PET_MEAL_DIV));
-    const petFull = (p) => Math.max(0, Math.min(1, 1 - (Date.now() - ms(p.fedAt)) / PET_FULL_MS));
-    const petMood = (p) => { const f = petFull(p); return f > 0.5 ? "happy" : f > 0 ? "hungry" : "weak"; };
-    const PET_MOODS = { happy: "ごきげん", hungry: "おなかがすいた", weak: "ぐったりしている" };
+    const petMeal = (exp) => Math.min(PET_MEAL_MAX, Math.max(PET_MEAL_MIN, Math.ceil(exp / PET_MEAL_DIV)));
+    const petBack = (exp) => Math.min(PET_BACK_MAX, Math.max(PET_BACK_MIN, Math.ceil(exp / PET_BACK_DIV)));
+    // 好みにあうか：1 好物・-1 苦手・0 ふつう
+    const petTaste = (kind, food) => { const i = (PET_TASTE[kind] || []).indexOf(food); return i === 0 ? 1 : i === 1 ? -1 : 0; };
+    const petFoodName = (food) => PET_FOODS.find(([id]) => id === food)?.[1] || "";
+
+    // ---- 時間がたったあとのペットのようす ----
+    const petSpan = (s) => (s.fat >= PET_FAT[1] ? PET_FAT_MS : PET_FULL_MS);
+    const petFullAt = (s, at) => Math.max(0, Math.min(1, 1 - (at - s.fed) / petSpan(s)));
+    // 1食たべる。満腹に近いのに食べると、好物でなくても太る
+    function petBite(s, food, at) {
+      const full = petFullAt(s, at), taste = petTaste(s.kind, food), keep = (v) => Math.max(0, Math.min(100, v));
+      s.love = keep(s.love + (taste > 0 ? 8 : taste < 0 ? -12 : 1));
+      s.fat = keep(s.fat + (taste > 0 ? 10 : -6) + (full > 0.9 ? 12 : 0));
+      s.fed = at - (1 - Math.min(1, full + 0.5)) * petSpan(s);
+      s.eaten++;
+    }
+    // 買いだめの中から次に食べるもの（stock の番号。-1：食べない）。ふだんは好物、太りそうならふつうのもの、苦手なものは最後
+    function petPick(s) {
+      const score = s.stock.map((food) => { const t = petTaste(s.kind, food); return s.love < PET_HATE ? (t > 0 ? 1 : -1) : t > 0 ? (s.fat < 30 ? 3 : 1) : t < 0 ? 0 : 2; });
+      const best = Math.max(-1, ...score);
+      return best < 0 ? -1 : score.indexOf(best);
+    }
+    // いまのようす。買いだめは、むだが出ず、おなかもすかないとき（満腹度が半分になったとき）に食べる。
+    // fed：満腹だった（とみなす）時刻、ate：最後の保存のあとに自分で食べた数、goneAt：このまま何もしないと逃げだす時刻。
+    // p には、pets の文書か、前に petNow で求めたものを渡す
+    function petNow(p, now = Date.now()) {
+      const s = { ...p, love: p.love ?? 50, fat: p.fat ?? 0, stock: [...(p.stock || [])], eaten: p.eaten ?? 0, fed: p.fed ?? ms(p.fedAt), ate: p.ate ?? 0, old: p.old ?? !("eaten" in p) };
+      const from = ms(p.updatedAt);
+      for (;;) {
+        const at = Math.max(s.fed + petSpan(s) / 2, from), i = petPick(s);
+        if (i < 0 || at > now || (!s.old && at >= s.fed + petSpan(s) + PET_LIMIT_MS)) break;
+        petBite(s, s.stock.splice(i, 1)[0], at);
+        s.ate++;
+      }
+      s.emptyAt = s.fed + petSpan(s);
+      s.goneAt = s.old ? Infinity : s.emptyAt + PET_LIMIT_MS;
+      s.gone = now >= s.goneAt;
+      s.full = petFullAt(s, now);
+      s.mood = s.gone ? "gone" : s.full > 0.5 ? "happy" : s.full > 0 ? "hungry" : "weak";
+      s.size = s.fat >= PET_FAT[1] ? 2 : s.fat >= PET_FAT[0] ? 1 : 0;
+      s.hate = s.love < PET_HATE;
+      return s;
+    }
+    const PET_MOODS = { happy: "ごきげん", hungry: "おなかがすいた", weak: "ぐったりしている", gone: "逃げだした" };
+    const petLoveName = (love) => (love >= 80 ? "だいすき" : love >= 40 ? "なついている" : love >= PET_HATE ? "よそよそしい" : "きらわれている");
+    const petState = (p) => [PET_MOODS[p.mood], ...(p.gone ? [] : [p.hate ? "きらわれている" : "", ["", "ぽっちゃり", "太りすぎ"][p.size]])].filter(Boolean).join("・");
     const petRef = (id) => doc(db, "pets", id);
+    const petIds = (uid) => Array.from({ length: PET_SLOTS }, (_, i) => (i ? `${uid}.${i}` : uid));
     const petCoins = (n) => `🪙 ${n.toLocaleString()}`;
+    const petLeft = (time) => { const h = Math.max(0, (time - Date.now()) / 3600e3); return h >= 48 ? `あと${Math.floor(h / 24)}日` : h >= 1 ? `あと${Math.floor(h)}時間` : "まもなく"; };
+    const petDay = (time) => { const d = new Date(time); return `${d.getMonth() + 1}月${d.getDate()}日`; };
 
     // ---- ペットの絵（ドット絵） ----
     // 絵はファイルではなく、だ円・多角形・線の部品を低い解像度で重ねて描く（petPad）。影と輪郭は自動でつく。
     // 姿は段階で変わる：0 たまご / 1 ベビー / 2 こども / 3 おとな / 4 ベテラン / 5 王さま / 6 伝説 / 7 神さま（6 の色ちがい） / 8 宇宙（6 の色ちがい）
-    const PET_W = 56, PET_H = 45; // 1枚の絵の大きさ（ドット）。絵を描くときの x は -4〜51、y は 0〜44（44 が足もと）
+    const PET_W = 76, PET_H = 45; // 1枚の絵の大きさ（ドット）。絵を描くときの x は -4〜51（太ると左右の余白まで広がる）、y は 0〜44（44 が足もと）
     // 形：点 (x, y) がその中にあるかを返す関数。box は形を囲む範囲 [左, 上, 右, 下]
     const PIX = (() => {
       const boxed = (fn, ...box) => Object.assign(fn, { box });
@@ -31539,9 +31601,9 @@ draw();
 
     // 絵を描く道具。色は「材料の1文字＋明るさ（0 明るい・1 ふつう・2 影・3 輪郭）」。材料の色は petPalette
     function petPad() {
-      const N = PET_W, X = 4, g = new Array(N * PET_H).fill(""), eyes = [], mouths = [];
+      const N = PET_W, X = N / 2 - 24, g = new Array(N * PET_H).fill(""), eyes = [], mouths = [];
       let ox = 0, oy = 0; // このあと描くものをずらす量
-      const inside = (x, y) => x >= -X && y >= 0 && x < N - X && y < PET_H;
+      const inside = (x, y) => x >= -4 && y >= 0 && x < 52 && y < PET_H;
       const idx = (x, y) => y * N + x + X;
       const get = (x, y) => (inside(x, y) ? g[idx(x, y)] : "");
       const set = (x, y, v) => { if (inside(x, y)) g[idx(x, y)] = v; };
@@ -31550,7 +31612,7 @@ draw();
         for (const f of shapes) {
           const [x0, y0, x1, y1] = f.box;
           for (let y = Math.max(0, Math.floor(y0) + oy); y <= Math.min(PET_H - 1, Math.ceil(y1) + oy); y++) {
-            for (let x = Math.max(-X, Math.floor(x0) + ox); x <= Math.min(N - X - 1, Math.ceil(x1) + ox); x++) if (f(x - ox, y - oy)) m.add(idx(x, y));
+            for (let x = Math.max(-4, Math.floor(x0) + ox); x <= Math.min(51, Math.ceil(x1) + ox); x++) if (f(x - ox, y - oy)) m.add(idx(x, y));
           }
         }
         return m;
@@ -31592,6 +31654,8 @@ draw();
       // 表情（open / blink / joy / weak / eat）を最後に描き足す
       function face(look) {
         move(0, 0);
+        const set = (x, y, v) => { if (x >= -X && x < N - X && y >= 0 && y < PET_H) g[idx(x, y)] = v; };
+        const px = (c, ...v) => { for (let i = 0; i < v.length; i += 2) set(v[i], v[i + 1], c); };
         for (const [x, y, type] of eyes) {
           const wide = type === "d" ? 1 : type === "m" ? 2 : 3;
           const top = type === "c" ? 1 : 0;
@@ -31606,7 +31670,21 @@ draw();
         }
         if (look === "eat") for (const [x, y, big] of mouths) { for (let j = 0; j < 2 + big; j++) for (let i = 0; i < 2 + big; i++) px(j ? "p2" : "e1", x + i, y + j); }
       }
-      return { g, ...PIX, part, paint, px, line, cut, eye, mouth, move, face };
+      // 太った体：横に広げる（下のほうほど大きく）。足は短くして、その分おなかをのばす。k：広げる割合
+      function fatten(k) {
+        let x0 = N, x1 = 0, y0 = PET_H;
+        g.forEach((v, i) => { if (v) { x0 = Math.min(x0, i % N); x1 = Math.max(x1, i % N); y0 = Math.min(y0, (i / N) | 0); } });
+        const c = (x0 + x1) / 2, old = [...g], leg = Math.round((PET_H - y0) * 0.2), short = leg - Math.round(leg * k), top = PET_H - short - y0;
+        const from = (y) => (y >= PET_H - short ? PET_H - leg + ((y - PET_H + short) * leg) / short : y0 + ((y - y0) * (PET_H - leg - y0)) / top) | 0;
+        const wide = (y) => 1 + k * Math.max(0.45, Math.min(1, ((y - y0) / (PET_H - y0)) * 1.7));
+        for (let y = y0; y < PET_H; y++) for (let x = 0; x < N; x++) { const u = Math.round(c + (x - c) / wide(y)); g[y * N + x] = (u >= 0 && u < N && old[from(y) * N + u]) || ""; }
+        for (const e of [...eyes, ...mouths]) { // 目と口も、いっしょに動かす
+          let y = e[1];
+          while (y < PET_H - 1 && from(y) < e[1]) y++;
+          e[0] = Math.round(c + (e[0] + X - c) * wide(y)) - X; e[1] = y;
+        }
+      }
+      return { g, ...PIX, part, paint, px, line, cut, eye, mouth, move, face, fatten };
     }
 
     // 種類ごとの絵。q：道具、n：育ち方（0 たまご・1 ベビー・2 こども・3 おとな・4 ベテラン・5 王さま・6 伝説から上）、
@@ -32000,6 +32078,110 @@ draw();
           if (t) { px("y0", 4, 14, 3, 15, 5, 15, 2, 16, 6, 14); px("o1", 4, 15); }
         }
       },
+      fish(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, line } = q;
+        if (n === 0) { part("x", [P(19, 29, 23, 19 + t, 30, 22, 29, 29)]); part("x", [P(31, 36, 39, 30 + t, 37, 36, 39, 42 - t)]); return; }
+        if (n === 1) { // メダカ
+          part("x", [P(28, 39, 37, 33 + t, 35, 39, 37, 44 - t)]); part("x", [P(19, 36, 23, 30 + t, 29, 37)]);
+          part("a", [E(22, 38.6, 8.6, 5.4)]); paint("w", [E(20, 43, 8, 3)]); part("b", [P(23, 40, 29, 43 - t, 24, 43.5)], { sh: 0 });
+          eye(16, 36, "m"); px("p1", 20, 41, 21, 41); px("k3", 13, 40, 14, 41); mouth(13, 40);
+        } else if (n === 2) { // 金魚すくいの金魚
+          part("v", [E(24, 32, 14.4, 12.4), P(11, 29, 23, 11, 25, 11, 37, 29)], { sh: 1 }); paint("o", [P(8, 12, 42, 12, 42, 24 + t, 8, 24 + t)], "v");
+          part("v", [P(22, 11, 15, 4, 20, 5, 24, 2, 28, 5, 33, 4, 26, 11)], { sh: 0 }); line("v2", 24, 5, 24, 9); line("v2", 20, 7, 22, 9); line("v2", 28, 7, 26, 9); part("r", [L(1, 1, 22, 11.5, 26, 11.5)], { sh: 0 }); line("r1", 27, 12, 32, 16); line("r1", 27, 12, 33, 11);
+          part("a", [P(26, 33, 35, 26 + t, 33, 33, 36, 40 - t)]); part("x", [P(19, 29, 23, 25, 28, 30)], { sh: 0 });
+          part("a", [E(21, 33, 8, 5.6)]); paint("w", [E(19, 37.6, 7, 2.6)]); part("b", [P(22, 35, 27, 38 - t, 22, 38)], { sh: 0 });
+          eye(15, 31, "m"); px("p1", 19, 35, 20, 35); px("k3", 13, 35); mouth(13, 34); px("o0", 15, 24 + t, 14, 25 + t, 33, 28, 34, 29, 34, 30);
+          line("v0", 13, 28, 12, 33); for (const [x, y] of [[30, 25], [32, 22], [17, 27]]) px("o1", x, y);
+        } else if (n === 3) { // りゅうきん
+          part("x", [P(29, 30, 37, 21 + t, 48, 15 + t * 2, 45, 26 + t, 49, 31, 43, 33, 48, 42 - t, 38, 41 - t, 30, 35)], { sh: 3 }); line("x2", 33, 31, 44, 21 + t); line("x2", 33, 33, 45, 30); line("x2", 33, 34, 43, 39 - t);
+          part("x", [P(14, 24, 18, 11 + t, 29, 13 + t, 33, 25)], { sh: 3 }); for (const x of [19, 23, 27]) line("x2", x, 14 + t, x, 22);
+          part("a", [E(21, 32, 14, 10.6), E(22, 26, 8, 5)]); paint("w", [E(18, 41, 12, 5), E(27, 25, 5, 3.4)]);
+          for (const [x, y] of [[21, 30], [25, 30], [29, 31], [23, 33], [27, 34], [21, 36], [25, 37]]) px("a2", x, y, x + 1, y + 1, x, y + 2);
+          part("x", [P(19, 38, 15, 45 - t, 25, 43)], { sh: 1 }); part("x", [P(20, 34, 26, 41 - t, 18, 38)], { sh: 1 });
+          eye(11, 28, "l"); px("p1", 13, 35, 14, 35); px("k3", 8, 34, 9, 35); mouth(8, 33);
+        } else if (n === 4) { // 池のヌシ。うばった釣りざおをせおっている
+          part("s", [L(1.2, 0.6, 28, 20, 25, 9, 19, 3, 6, 1)], { sh: 0 }); line("f1", 5, 1, 2, 3); line("f1", 2, 3, 2 - t, 15); px("f2", 2 - t, 16, 2 - t, 17, 3 - t, 18, 4 - t, 17, 4 - t, 16); part("r", [E(2 - t * 0.5, 10, 1.4)], { sh: 0 });
+          part("x", [P(35, 31, 48, 20 + t * 2, 44, 31, 48, 42 - t * 2)], { sh: 3 }); line("x2", 38, 30, 45, 25); line("x2", 38, 32, 45, 37);
+          part("x", [P(12, 24, 14, 15, 18, 18, 21, 13 + t, 24, 17, 28, 14 + t, 30, 18, 34, 18, 37, 27)], { sh: 2 });
+          part("a", [E(21, 31, 18, 10.4), P(30, 24, 40, 29, 40, 33, 30, 39)]); paint("w", [E(18, 41, 18, 6)]);
+          for (let y = 26; y < 37; y += 3) for (let x = 19 + (y % 2) * 2; x < 36; x += 4) px("a2", x, y, x + 1, y + 1, x, y + 2);
+          part("x", [P(17, 35, 25, 42 - t, 15, 40)], { sh: 1 });
+          eye(8, 25, "c"); px("r1", 13, 22, 12, 23, 13, 24, 12, 25, 13, 26, 12, 27, 13, 28); px("w0", 24, 25, 25, 26, 25, 24, 24, 26, 26, 27, 23, 24); line("a3", 16, 25, 15, 36);
+          line("k3", 4, 35, 11, 36); px("k3", 3, 34); mouth(6, 35, 1);
+        } else if (n === 5) { // しゃちほこ
+          part("n", [P(-3, 45, 2, 40, 44, 40, 50, 45)], { sh: 1 }); for (let x = 2; x < 48; x += 7) { px("f2", x, 41, x + 1, 41); line("k3", x + 4, 40, x + 4, 44); }
+          for (const [x, y, a, b] of [[35, 37, 42, 38], [38, 31, 45, 30], [38, 24, 45, 21], [36, 18, 42, 13]]) part("x", [P(x - 3, y - 3, a, b + t, x - 2, y + 3)], { sh: 0 });
+          part("x", [P(27, 13, 13, 8 + t, 20, 5 + t, 18, 0, 26, 4 + t, 29, -1, 31, 4 + t, 41, 0, 36, 6, 43, 9 + t, 31, 13)], { sh: 3 }); line("x2", 28, 12, 20, 4 + t); line("x2", 29, 12, 29, 3 + t); line("x2", 30, 12, 38, 4 + t);
+          part("a", [L(9, 3, 17, 33, 28, 34, 35, 27, 34, 18, 29, 11)]); paint("w", [L(3, 1.4, 16, 40, 26, 39, 29, 33, 29, 22, 26, 13)]);
+          for (const [x, y] of [[24, 29], [28, 30], [32, 28], [35, 24], [32, 23], [34, 19], [31, 34], [35, 30], [27, 35], [32, 14]]) px("a2", x, y, x + 1, y + 1, x, y + 2);
+          part("x", [P(22, 33, 31, 40, 21, 39)], { sh: 1 });
+          part("a", [L(3, 2, 15, 37, 7, 38)]); part("p", [P(14, 32, 4, 32, 5, 37, 14, 37)], { sh: 0, line: false });
+          part("a", [E(15, 28, 8, 6.4), L(4, 3, 11, 29, 4, 29)]); px("o1", 3, 33, 6, 33, 9, 33, 12, 33, 5, 35, 8, 35, 11, 35); px("k3", 2, 28);
+          part("x", [P(17, 23, 20, 16, 22, 23), P(21, 25, 26, 19, 26, 27)], { sh: 0 }); part("g", [L(1, 0.5, 8, 37, 3, 41, 0, 40 + t)], { sh: 0 });
+          eye(8, 25, "c"); mouth(6, 33, 1);
+        } else { // 足が生えて、陸に上がってきた
+          part("x", [P(38, 21, 50, 7 + t, 46, 21, 50, 34 - t)], { sh: 3 }); line("x2", 40, 19, 47, 12 + t); line("x2", 40, 22, 47, 29);
+          part("x", [P(13, 14, 19, 2 + t, 23, 6, 27, 1 + t, 30, 6, 35, 6, 37, 17)], { sh: 3 }); for (const [x, y] of [[20, 7], [25, 8], [30, 9]]) line("x2", x, y, x + 1, 14);
+          part("b", [L(2.8, 2.2, 28, 29, 29 + w * 4, 36, 29 + w * 4, 42)]); part("b", [E(27 + w * 4, 43.4, 4, 1.5)], { sh: 0 });
+          part("a", [E(22, 21, 19, 12.4), P(32, 14, 42, 19, 42, 24, 32, 30)]); paint("w", [E(18, 33, 20, 7)]);
+          for (let y = 14; y < 28; y += 3) for (let x = 22 + (y % 2) * 2; x < 39; x += 4) px("a2", x, y, x + 1, y + 1, x, y + 2);
+          part("w", [L(3, 2.2, 19, 30, 18 - w * 3, 36, 18 - w * 3, 42)]); part("w", [E(15.5 - w * 3, 43.4, 4.6, 1.5)], { sh: 0 });
+          line("g1", 1, 6, 1, 44); line("g3", 2, 8, 2, 44); part("g", [P(-3, 8, -3, 2, -1, 7, 1, 0, 3, 7, 5, 2, 5, 8, 1, 10)], { sh: 0 });
+          part("a", [L(2.2, 1.8, 13, 27, 7, 29, 3, 25 + t)]); px("a2", 3, 24 + t, 3, 26 + t);
+          line("a3", 17, 14, 18, 18); line("a3", 18, 18, 18, 23); line("a3", 18, 23, 16, 28); eye(8, 14, "l"); part("p", [L(1.2, 1, 3.6, 23, 8, 24)], { sh: 0 }); px("k3", 4, 23, 5, 23, 6, 24, 7, 24); mouth(4, 23, 1);
+        }
+      },
+      bird(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, line } = q;
+        if (n === 0) { part("a", [P(20, 27, 17, 20 + t, 22, 23, 24, 16 + t, 27, 23, 32, 20 + t, 29, 28)]); return; }
+        const leg = (x, y, f, d = 0) => { line("g1", x, y, x + d, 43); line("g2", x + 1, y, x + 1 + d, 43); px("g1", x + d - 2, 44, x + d - 1, 44, x + d, 44, x + d + 1, 44); if (f) px("g3", x + d - 3, 44); };
+        if (n === 1) { // ひよこ
+          leg(21, 41); leg(27, 41); part("a", [P(22, 27 + t, 23, 22 + t, 25, 26 + t, 28, 23 + t, 26, 28 + t)], { sh: 0 });
+          part("a", [P(32, 37, 37, 33 + t, 34, 40)]); part("a", [E(24.5, 36, 9, 6.6), E(23, 32 + t, 7.6, 6.4)]); paint("w", [E(21, 40, 5, 3)]);
+          part("b", [P(25, 35, 33, 35 - t, 30, 40, 26, 39)]); part("g", [P(16, 32 + t, 11, 34 + t, 16, 36 + t)], { sh: 0 }); px("g3", 13, 34 + t, 14, 34 + t, 15, 34 + t);
+          eye(18, 30 + t, "m"); px("p1", 20, 34 + t, 21, 34 + t); mouth(13, 34 + t);
+        } else if (n === 2) { // たまごのからをかぶった、ふくらすずめ
+          leg(20, 42); leg(28, 42); part("x", [P(33, 33, 44, 28 + t, 45, 33 + t, 35, 39)]);
+          part("a", [E(25, 33, 11.6, 10), E(23, 27 + t, 9, 7.4)]); paint("w", [E(19, 38, 8, 7), E(17, 31 + t, 4, 3)]);
+          part("b", [P(25, 31, 38, 30 - t, 36, 37, 28, 40)]); line("b3", 30, 35, 36, 33); line("b3", 30, 38, 34, 36);
+          part("g", [P(14, 27 + t, 8, 29 + t, 14, 32 + t)], { sh: 0 }); px("g3", 10, 29 + t, 11, 29 + t, 12, 29 + t, 13, 29 + t);
+          eye(17, 25 + t, "m"); px("p1", 18, 30 + t, 19, 30 + t); mouth(10, 29 + t);
+          part("w", [P(13, 22 + t, 15, 17 + t, 21, 14 + t, 28, 15 + t, 33, 20 + t, 33, 24 + t, 30, 21 + t, 27, 25 + t, 24, 21 + t, 21, 25 + t, 18, 21 + t, 15, 24 + t)]); paint("x", [E(20, 18 + t, 1.6, 1.4), E(27, 18 + t, 1.8, 1.4)], "w");
+        } else if (n === 3) { // ニワトリ
+          for (const [x, y, a, b, k] of [[40, 12, 47, 20, 2.6], [41, 18, 48, 27, 2.4], [39, 24, 46, 33, 2.2]]) part("x", [L(k, 0.8, 32, 30, x - 3, y + 2 + t, a - 1, (y + b) / 2 + t, a, b + t)], { sh: 1 });
+          leg(23, 38, 1, w * 2); leg(29, 38, 1, -w * 2);
+          part("a", [E(26, 32, 11, 8), L(6, 4.6, 20, 28, 17, 21, 16, 14 + t)]); paint("w", [L(4, 3, 16, 36, 14, 28, 13, 20)]); paint("w", [P(10, 22 + t, 24, 21 + t, 22, 25 + t, 20, 23 + t, 18, 26 + t, 16, 23 + t, 14, 26 + t)]);
+          part("b", [P(22, 28, 36, 28, 35, 34, 28, 38 - t, 24, 35)]); line("b3", 28, 33, 34, 31); line("b3", 28, 36, 33, 34);
+          part("r", [E(13, 8 + t, 2.2, 2.6), E(17, 6 + t, 2.4, 3), E(21, 8 + t, 2, 2.4), P(11, 8 + t, 23, 9 + t, 21, 12 + t, 12, 12 + t)], { sh: 1 });
+          part("g", [P(12, 12 + t, 5, 15 + t, 12, 17 + t)], { sh: 0 }); px("g3", 8, 15 + t, 9, 15 + t, 10, 15 + t, 11, 15 + t); part("r", [E(12, 20 + t, 2, 3)], { sh: 1 });
+          eye(13, 12 + t, "m"); mouth(8, 15 + t);
+        } else if (n === 4) { // 海賊のオウム
+          part("s", [P(10, 38, 40, 38, 38, 45, 12, 45)], { sh: 1 }); line("s3", 10, 41, 39, 41); line("s3", 20, 38, 20, 44); line("s3", 30, 38, 30, 44); px("g1", 24, 40, 25, 40, 24, 42, 25, 42);
+          part("x", [P(29, 30, 40, 36, 45, 45, 38, 44, 30, 37)], { sh: 2 }); part("y", [P(29, 33, 37, 40, 38, 45, 33, 42)], { sh: 0 });
+          part("a", [L(8.6, 7, 26, 31, 24, 20)]); paint("w", [L(4, 3, 18.6, 34, 18, 24)]); part("b", [P(25, 21, 34, 22, 37, 31, 34 - t, 38, 27, 32)]); paint("x", [P(27, 29, 40, 27, 38, 34, 28, 33)], "b"); paint("y", [P(29, 33, 40, 32, 36, 39, 30, 36)], "b");
+          px("g1", 21, 38, 22, 38, 23, 38, 27, 38, 28, 38, 29, 38); part("a", [E(21, 16 + t, 8.4, 7)]); paint("w", [E(16, 17 + t, 4.4, 4)]);
+          part("n", [P(15, 13 + t, 8, 15 + t, 7, 21 + t, 10, 24 + t, 12, 19 + t, 16, 19 + t)], { sh: 1 }); mouth(11, 20 + t);
+          part("n", [P(8, 11 + t, 12, 8 + t, 16, 2 + t, 22, 0 + t, 28, 3 + t, 31, 8 + t, 35, 12 + t, 30, 12 + t, 21, 9 + t, 12, 12 + t)], { sh: 1 }); line("g1", 11, 11 + t, 21, 8 + t); line("g1", 21, 8 + t, 31, 11 + t); px("o1", 20, 3 + t, 21, 3 + t, 22, 3 + t, 20, 4 + t, 22, 4 + t, 21, 5 + t, 19, 6 + t, 23, 6 + t);
+          line("k3", 14, 12 + t, 27, 18 + t); part("n", [E(17.4, 15 + t, 2.2, 2)], { sh: 0 }); eye(22, 14 + t, "c");
+        } else if (n === 5) { // クジャク
+          for (let i = -5; i <= 5; i++) { const k = i * 0.27, r = 29 + (t && i % 2 ? 1 : 0), x = 26 + Math.sin(k) * r * 0.78, y = 38 - Math.cos(k) * r; part("x", [L(1.8, 4.4, 26, 38, (26 + x) / 2, (38 + y) / 2, x, y)], { sh: 3 }); }
+          for (let i = -5; i <= 5; i++) { const k = i * 0.27, r = 28.6 + (t && i % 2 ? 1 : 0), x = 26 + Math.sin(k) * r * 0.78, y = 38 - Math.cos(k) * r; part("g", [E(x, y, 2.5, 2.7)], { sh: 0 }); part("a", [E(x, y + 0.4, 1, 1.1)], { sh: 0, line: false }); }
+          leg(23, 40, 1); leg(29, 40, 1);
+          part("a", [E(27, 35, 8, 6.4), L(5, 3.4, 23, 32, 20, 26, 21, 20, 19, 16)]); paint("w", [L(2.6, 2, 19, 37, 17, 30)]); part("b", [P(26, 32, 36, 33, 33, 39, 28, 39)]); line("b3", 30, 36, 34, 35);
+          for (const [x, y] of [[14, 7], [18, 5], [22, 7]]) { line("a3", 19, 12, x, y); part("w", [E(x, y, 1.2)], { sh: 0 }); }
+          part("a", [E(18.4, 15, 4.8, 4.2)]); part("g", [P(14, 14, 8, 17, 14, 18)], { sh: 0 }); px("w0", 16, 17, 17, 18, 18, 18); eye(15, 13, "c"); mouth(10, 16);
+        } else { // 火の鳥
+          const u = t * 2;
+          for (const [m, v] of [["c", [2.8, 0.7, 25, 33, 30, 39, 39, 40, 47, 35 + t]], ["r", [2.4, 0.6, 25, 34, 29, 42, 37, 43.4, 44, 43 - t]], ["c", [2.4, 0.6, 24, 33, 22, 40, 15, 42.6, 8, 41 + t]]]) part(m, [L(...v)], { sh: 1 });
+          for (const [x, y] of [[43, 38 + t], [38, 43], [11, 42]]) { part("g", [E(x, y, 2, 1.9)], { sh: 0 }); px("r1", x, y); }
+          part("c", [P(27, 24, 34, 17, 36, 4 + u, 40, 9 + u, 43, 0 + u, 46, 8 + u, 51, 5 + u, 49, 16 + u, 45, 25 + t, 36, 31, 28, 31)], { sh: 0 }); part("x", [P(27, 23, 33, 18, 37, 11 + u, 40, 14 + u, 43, 8 + u, 46, 13 + u, 44, 22, 36, 28, 28, 29)]); line("x2", 31, 25, 41, 15 + u); line("x2", 32, 27, 44, 18 + u);
+          part("c", [P(21, 24, 14, 17, 12, 6 + u, 8, 11 + u, 4, 2 + u, 1, 10 + u, -4, 7 + u, -1, 18 + u, 3, 26 + t, 12, 31, 20, 31)], { sh: 0 }); part("x", [P(21, 23, 14, 18, 11, 13 + u, 8, 16 + u, 4, 10 + u, 2, 15 + u, 4, 23, 12, 28, 20, 29)]); line("x2", 16, 25, 7, 17 + u); line("x2", 15, 27, 4, 20 + u);
+          part("a", [E(24, 28, 6.6, 8.4), L(5, 4, 23, 24, 22, 15 + t)]); paint("w", [E(22, 31, 4, 6)]); for (const y of [27, 30, 33]) px("w2", 21, y, 23, y, 22, y + 1);
+          part("g", [L(1, 0.6, 22, 36, 21, 40)], { sh: 0 }); part("g", [L(1, 0.6, 26, 36, 27, 40)], { sh: 0 });
+          part("c", [P(18, 10 + t, 17, 3 + t, 21, 6 + t, 24, -1 + t, 26, 6 + t, 31, 3 + t, 28, 11 + t)], { sh: 0 }); part("g", [P(21, 9 + t, 23, 4 + t, 26, 9 + t)], { sh: 0, line: false });
+          part("a", [E(21.6, 12 + t, 5.6, 4.8)]); part("g", [P(17, 11 + t, 10, 14 + t, 12, 16 + t, 17, 15 + t)], { sh: 0 }); px("g3", 13, 14 + t, 14, 14 + t, 15, 14 + t, 16, 14 + t); eye(18, 9 + t, "c"); mouth(12, 14 + t);
+        }
+      },
     };
 
     // たまご。顔が少しのぞいている（耳などは PET_ART が先に描く）
@@ -32010,10 +32192,12 @@ draw();
         cat: [P(15, 41, 19, 38, 23, 41, 27, 38, 33, 41, 33, 43, 27, 40.5, 23, 43, 19, 40.5, 15, 43)], dog: [E(30, 39, 4, 3.4), E(18, 42, 2.4, 2)],
         rabbit: [P(14, 38, 34, 38, 34, 39.4, 14, 39.4), P(14, 41, 34, 41, 34, 42, 14, 42)], bear: [E(19, 40, 1.8), E(24, 42, 1.8), E(29, 40, 1.8)], slime: [E(24, 46, 12, 5)],
         dragon: [P(16, 38, 18, 41, 20, 38), P(22, 38, 24, 41, 26, 38), P(28, 38, 30, 41, 32, 38), P(19, 41.5, 21, 44, 23, 41.5), P(25, 41.5, 27, 44, 29, 41.5)], dino: [E(18, 40, 2.4, 2.2), E(28, 41.5, 3, 2.4), E(23, 43, 1.4)],
+        fish: [E(18, 40, 2.4, 1.8), E(24, 40, 2.4, 1.8), E(30, 40, 2.4, 1.8), E(21, 43, 2.4, 1.6), E(27, 43, 2.4, 1.6)], bird: [E(18, 39.5, 1.6), E(23, 42, 2.2, 1.6), E(29, 39.6, 1.8), E(30, 43, 1.2), E(18, 43.4, 1.2)],
       }[kind];
       paint("a", spot, "w");
       part("k", [P(16.5, 33, 18.5, 29.5, 20.5, 31, 23, 28.4, 25.5, 30.6, 28, 29, 31.5, 33, 29.5, 36.6, 27, 35.4, 24.5, 37.4, 21.5, 35.4, 19, 36.6)], { sh: 0, line: false });
       px("g0", 20, 32, 21, 32, 20, 33, 21, 33, 27, 32, 28, 32, 27, 33, 28, 33); px("k3", t ? 20 : 21, 33, t ? 27 : 28, 33);
+      if (kind === "bird") px("g1", 24, 33, 25, 33, 24, 34, 25, 34, 24, 35);
       if (kind === "slime") part("a", [E(24, 26.5, 6.4, 3.4), L(1.6, 1, 18.5, 27, 17, 32 + t), L(1.6, 1, 29.5, 27, 31, 34 - t)]);
     }
 
@@ -32031,7 +32215,7 @@ draw();
         p: ["#f7b7b2", "#e58e8e", "#b85c68", "#5c2c3e"], r: ["#f07f5f", "#d24a3e", "#97303b", "#4a1a2a"], g: ["#ffe9a0", "#f0bd4a", "#bd7d2e", "#5f3721"],
         c: ["#ffc27a", "#f08b35", "#bf5a26", "#642a1c"], t: ["#a9cf6b", "#5f9b4a", "#3b6b45", "#1f3a35"], s: ["#c99a6b", "#9c6b45", "#6d4636", "#38232a"],
         f: ["#e3edf2", "#a9bfcc", "#74899f", "#333b55"], n: ["#5d5570", "#3a3348", "#272033", "#16121f"], m: ["#fff3c4", "#f6dd96", "#e0b872", "#a97c50"], M: ["#e8c883", "#e8c883", "#cfa263", "#a97c50"],
-        e: ["#5b4a66", "#241a2b", "#241a2b", "#241a2b"], i: ["#ffd75e", "#ffc83a", "#ffc83a", "#ffc83a"],
+        v: ["#f2fbfd", "#c3e6ef", "#94c9dd", "#4f7f9f"], e: ["#5b4a66", "#241a2b", "#241a2b", "#241a2b"], i: ["#ffd75e", "#ffc83a", "#ffc83a", "#ffc83a"],
       };
       if (stage === 7) { // 神さま：白磁と金
         pal.x = pal.a; pal.y = pal.a;
@@ -32047,15 +32231,15 @@ draw();
       return pal;
     }
 
-    // 1コマの絵（canvas。.box = 絵のある範囲 [左, 上, 右, 足もとの左, 足もとの右]）。look は petPad の face と同じ
+    // 1コマの絵（canvas。.box = 絵のある範囲 [左, 上, 右, 足もとの左, 足もとの右]）。look は petPad の face と同じ。fat：太さ（0〜2）
     const petFrames = new Map();
-    function petFrame(kind, hue, stage, mood = "happy", t = 0, w = 0, look = mood === "weak" ? "weak" : "open") {
-      const key = [kind, hue, stage, mood === "weak", t, w, look].join();
+    function petFrame(kind, hue, stage, mood = "happy", t = 0, w = 0, look = mood === "weak" ? "weak" : "open", fat = 0) {
+      const key = [kind, hue, stage, mood === "weak", t, w, look, fat].join();
       if (petFrames.has(key)) return petFrames.get(key);
       if (petFrames.size > 400) petFrames.clear();
       const q = petPad(), n = Math.min(stage, 6), k = PET_ART[kind] ? kind : "cat";
       PET_ART[k](q, n, t, w);
-      if (n === 0) petEgg(q, k, t); else q.face(look);
+      if (n === 0) petEgg(q, k, t); else { if (fat) q.fatten([0, 0.2, 0.42][fat]); q.face(look); }
       const pal = petPalette(hue, stage, mood);
       const c = document.createElement("canvas");
       c.width = PET_W; c.height = PET_H;
@@ -32079,11 +32263,11 @@ draw();
     }
     // 画面に置く絵（HTML）。2コマをくり返す。cls に pt-still があれば動かさない
     const petSheets = new Map();
-    function petSprite(kind, hue, stage, mood = "happy", cls = "w-32 h-32") {
-      const still = cls.includes("pt-still"), key = [kind, hue, stage, mood === "weak", still].join();
+    function petSprite(kind, hue, stage, mood = "happy", cls = "w-32 h-32", fat = 0) {
+      const still = cls.includes("pt-still"), key = [kind, hue, stage, mood === "weak", still, fat].join();
       if (!petSheets.has(key)) {
         if (petSheets.size > 100) petSheets.clear();
-        const frames = (still ? [0] : [0, 1]).map((t) => petFrame(kind, hue, stage, mood, t));
+        const frames = (still ? [0] : [0, 1]).map((t) => petFrame(kind, hue, stage, mood, t, 0, undefined, fat));
         const x0 = Math.min(...frames.map((f) => f.box[0])), y0 = Math.min(...frames.map((f) => f.box[1])), x1 = Math.max(...frames.map((f) => f.box[2])) + 1;
         const side = Math.max(26, x1 - x0, PET_H - y0), k = Math.ceil(224 / side); // 大きめに作っておき、縮めて表示する
         const c = document.createElement("canvas");
@@ -32095,7 +32279,7 @@ draw();
       }
       return `<span class="pt ${cls}" aria-hidden="true" style="background-image:url(${petSheets.get(key)})"></span>`;
     }
-    const petArt = (p, cls) => petSprite(p.kind, p.hue, petStage(petLevel(p.exp)), petMood(p), cls);
+    const petArt = (p, cls) => petSprite(p.kind, p.hue, petStage(petLevel(p.exp)), p.mood, cls, p.size); // p は petNow の結果
 
     // 食べ物・ハートなどの小さな絵
     const PET_STAMPS = {
@@ -32103,12 +32287,23 @@ draw();
       meat: [".....kkk.....", "...kkmMmkk...", "kkkmMmmmmkkk.", "kwwmMmmmmmwwk", "kwwmmmmmmmwwk", "kkkmmmmmnkkk.", "...knmmnnk...", "....kkkkk...."],
       cake: [".....r.....", "....rrr....", "..kkkkkkk..", ".kwwwwwwwk.", "kwwwwwwwwwk", "kwpwwpwwpwk", "kyyyyyyyyyk", "kpppppppppk", "kyyyyyyyyyk", "kyyyyyyyyyk", ".kkkkkkkkk."],
       cookie: ["..kkkkk..", ".kyyyyyk.", "kysyyysyk", "kyyysyyyk", "kyyyyyyyk", "kysyysyyk", "kyyyyyysk", ".kyysyyk.", "..kkkkk.."],
+      fish: ["...kkkkk...k.", ".kkBBBBBkkkBk", "kBkBBBBBBkBBk", "kBBBBBBBBBBk.", "kwwBBBBBBkBBk", ".kkwwwwwkkkBk", "...kkkkk...k."],
+      carrot: ["......gk.g.", "......kggkg", "....kkkgggk", "...kcckkgk.", "..kccsckk..", ".kcccck....", "kccsck.....", "kcckk......", "kk........."],
+      apple: [".....sgg.", ".kkkskgg.", "krrrkrrrk", "krwrrrrrk", "krwrrrrrk", "krrrrrrrk", "krrrrrrrk", ".krrrrrk.", "..kk.kk.."],
+      honey: ["..kkkkkkk..", ".kyhhhhhhk.", "..kkhkhkk..", ".kskhskssk.", "ksskhsssssk", "kssskyyyssk", "ksssyyyyysk", "ksssyyyyysk", ".ksssyyssk.", "..kkkkkkk.."],
+      seed: ["....kk......", "...kwnk..k..", "..kwnwk.knk.", "..knwnkknwnk", "..kwnwkkwnwk", "...knkkknwnk", "....k...kkk."],
+      worm: [".kkk....kk..", "kpppk..kpwk.", "kpkppkkppkk.", "kk.kpppppk..", "....kkppk...", "......kk...."],
+      chili: [".......gg.", "......gk..", "....kkggk.", "...krrrrrk", "..krrrwrk.", ".krrrrrk..", "krrrrkk...", "krrkk.....", ".kk......."],
+      pudding: ["....kkkk....", "...knnnnk...", "..knnnnnnk..", "..kyynyyyk..", ".kyyyyyyyyk.", ".kyywyyyyyk.", "kyyywyyyyyyk", "kyyyyyyyyyyk", "wkkkkkkkkkkw", ".wwwwwwwwww."],
+      bento: ["kkkkkkkkkkkk", "krrrrkrrrrrk", "kwwwwkgggyyk", "kwkwwkgggyyk", "kwwwwkkkkkkk", "kwwkwkmmkccc", "kwwwwkmmkcck", "kkkkkkkkkkkk"],
+      anger: ["..r..r..", "..r..r..", "rr....rr", "........", "rr....rr", "..r..r..", "..r..r.."],
+      bubble: [".ww.", "w..w", "w..w", ".ww."],
       heart: [".rr.rr.", "rwrrrrr", "rrrrrrr", ".rrrrr.", "..rrr..", "...r..."],
       star: ["..y..", "..y..", "yywyy", "..y..", "..y.."],
       z: ["wwww", "..w.", ".w..", "wwww"],
       drop: [".b.", ".b.", "bbb", "bwb", ".b."],
     };
-    const PET_STAMP_COLORS = { k: "#2b2333", w: "#fffdf2", m: "#c8693f", M: "#e9a06a", n: "#8f4331", r: "#e0524f", p: "#f2a0a8", y: "#f0c15a", s: "#6d4636", b: "#6fc0e8" };
+    const PET_STAMP_COLORS = { k: "#2b2333", w: "#fffdf2", m: "#c8693f", M: "#e9a06a", n: "#8f4331", r: "#e0524f", p: "#f2a0a8", y: "#f0c15a", s: "#8a5a3c", b: "#6fc0e8", B: "#8fb4cf", c: "#f08b35", g: "#5f9b4a", h: "#f0a93a" };
     const petStamps = new Map();
     function petStamp(name) {
       if (!petStamps.has(name)) {
@@ -32120,19 +32315,20 @@ draw();
       }
       return petStamps.get(name);
     }
-    const petIcon = (name) => { const c = petStamp(name); return `<img src="${c.toDataURL()}" alt="" class="pt-icon" width="${c.width * 2}" height="${c.height * 2}">`; };
+    const petIcon = (name, k = 2) => { const c = petStamp(name); return `<img src="${c.toDataURL()}" alt="" class="pt-icon" width="${c.width * k}" height="${c.height * k}">`; };
 
     // ---- ペットの部屋（お世話の画面の上）。1ドット = 画面の 4px の canvas に、景色・ペット・食べ物を描く ----
-    const PET_VOICE = { cat: "にゃーん", dog: "わんっ！", rabbit: "ぷうぷう", bear: "がおー", slime: "ぷるぷる", dragon: "ぎゃおー！", dino: "がおがおー！" };
+    const PET_VOICE = { cat: "にゃーん", dog: "わんっ！", rabbit: "ぷうぷう", bear: "がおー", slime: "ぷるぷる", dragon: "ぎゃおー！", dino: "がおがおー！", fish: "ぱくぱく", bird: "ぴよぴよ" };
     const ROOM_PX = 4, ROOM_H = 62, ROOM_FLOOR = 57; // 高さ（ドット）と、ペットの足もとの y
-    // 動き方：w 歩く・h はねる・f 浮く・それ以外は動かない
-    const petGait = (kind, n) => ({ cat: " hhww w", dog: " hwww w", rabbit: " hhhh  ", bear: " hhww w", slime: " hhhh  ", dragon: " hhww f", dino: "  wwwww" })[kind]?.[n] || " ";
+    // 動き方：w 歩く・h はねる・s 泳ぐ・f 浮く・それ以外は動かない
+    const petGait = (kind, n) => ({ cat: " hhww w", dog: " hwww w", rabbit: " hhhh  ", bear: " hhww w", slime: " hhhh  ", dragon: " hhww f", dino: "  wwwww", fish: " s ss w", bird: " hhw wf" })[kind]?.[n] || " ";
 
     // 景色（1枚の canvas）。空の色は時刻で、景色はペットの種類で変わる
     function petScene(kind, stage, W) {
       const { E, P, L } = PIX, G = 47, cx = W >> 1;
       const hour = new Date().getHours();
       const time = stage >= 8 ? "space" : hour < 5 || hour >= 19 ? "night" : hour < 10 ? "morning" : hour < 16 ? "day" : "evening";
+      const water = kind === "fish" && stage < 6, shop = water && stage === 2; // 魚は水の中（こどもは金魚すくいの屋台、足が生えたら砂浜）
       const rnd = (i) => { const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); };
       const layer = () => {
         const c = document.createElement("canvas");
@@ -32144,14 +32340,17 @@ draw();
       };
       // 空：4色を市松もようでつなぐ
       const sky = layer(), bands = { morning: ["#8ec7e8", "#b3dce8", "#efe3cb", "#f8d3ae"], day: ["#5fa8dc", "#83c1e6", "#afdaec", "#d6ede6"], evening: ["#5b4a86", "#a85d80", "#e58b6c", "#f6c584"], night: ["#141a3c", "#1c264f", "#2a3866", "#3c4d7e"], space: ["#0a0820", "#130f35", "#221850", "#362262"] }[time];
+      if (water && !shop) bands.splice(0, 4, ...{ morning: ["#c3e8dc", "#86cfd8", "#57aac6", "#3f87ac"], day: ["#9fe0ec", "#62c2de", "#3d9cc9", "#2f7cb0"], evening: ["#d99a86", "#9a7896", "#5f6a9a", "#3f5288"], night: ["#1c3a66", "#142b52", "#0e1f40", "#0a1630"] }[time]);
       const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
       for (let y = 0; y < ROOM_H; y++) for (let x = 0; x < W; x++) {
         const v = Math.min(2.99, (y / G) * 3), i = Math.floor(v), f = (v - i) * 1.6 - 0.3;
         sky.dot(bands[f > (bayer[(y % 4) * 4 + (x % 4)] + 0.5) / 16 ? i + 1 : i], x, y);
       }
-      if (time === "morning" || time === "day") { sky.fill("#fff6c9", E(W - 14, 11, 5.4)); sky.fill("#fffef0", E(W - 14, 11, 4.4)); }
-      if (time === "evening") { sky.fill("#ffd98a", E(14, 34, 8.4)); sky.fill("#ffeaa8", E(14, 34, 6.4)); }
-      if (time === "night") { sky.fill("#f4e6a8", E(W - 14, 11, 5.4)); sky.fill(bands[0], E(W - 11.4, 9.4, 4.4)); }
+      if (water && !shop) { for (const x of [0.12, 0.42, 0.78]) sky.fill(time === "night" ? "rgba(255,255,255,.05)" : "rgba(255,255,255,.16)", P(W * x, 0, W * x + 9, 0, W * x - 8, 47, W * x - 24, 47)); }
+      else if (time === "morning" || time === "day") { sky.fill("#fff6c9", E(W - 14, 11, 5.4)); sky.fill("#fffef0", E(W - 14, 11, 4.4)); }
+      if (water && !shop) { /* 水の中では、太陽も月も見えない */ }
+      else if (time === "evening") { sky.fill("#ffd98a", E(14, 34, 8.4)); sky.fill("#ffeaa8", E(14, 34, 6.4)); }
+      if (time === "night" && (!water || shop)) { sky.fill("#f4e6a8", E(W - 14, 11, 5.4)); sky.fill(bands[0], E(W - 11.4, 9.4, 4.4)); }
       if (time === "space") {
         sky.fill("#c85a86", E(W - 16, 14, 8.4)); sky.fill("#e58aa0", E(W - 18, 12, 5.4)); sky.fill("#8f3b74", P(W - 25, 17, W - 8, 15, W - 8, 17, W - 25, 19));
         for (let i = -14; i <= 14; i++) if (Math.abs(i) > 6 || i % 2) sky.dot("#f0d58a", W - 16 + i, 15 - i * 0.3);
@@ -32159,7 +32358,7 @@ draw();
       }
       // 地面と遠くの景色
       const land = layer(), { dot, fill } = land;
-      const grass = { cat: ["#b9cf86", "#93b36a", "#78985a"], dog: ["#b4d47a", "#8dba60", "#719c52"], rabbit: ["#c6d487", "#a3b968", "#869c56"], bear: ["#9dbb7a", "#76985f", "#5c7c50"], slime: ["#9cc7a0", "#74a488", "#587f70"], dragon: ["#cdb08a", "#aa8a68", "#8a6c54"], dino: ["#c9c27a", "#a5a05c", "#85824c"] };
+      const grass = { cat: ["#b9cf86", "#93b36a", "#78985a"], dog: ["#b4d47a", "#8dba60", "#719c52"], rabbit: ["#c6d487", "#a3b968", "#869c56"], bear: ["#9dbb7a", "#76985f", "#5c7c50"], slime: ["#9cc7a0", "#74a488", "#587f70"], dragon: ["#cdb08a", "#aa8a68", "#8a6c54"], dino: ["#c9c27a", "#a5a05c", "#85824c"], fish: shop ? ["#d8b98c", "#b98f62", "#8f6a46"] : ["#efdcae", "#d9bf88", "#b89c68"], bird: ["#b7d47c", "#8fba5c", "#6f9a4c"] };
       const ground = time === "space" ? ["#a493c8", "#7e6ba6", "#635287"] : grass[kind] || grass.cat;
       const ridge = (col, y0, amp, freq, ph) => fill(col, (x, y) => y > y0 - amp * Math.sin((x - cx) * freq + ph) - amp * 0.4 * Math.sin((x - cx) * freq * 2.3 + ph * 2));
       const pine = (x, y, s, col, dark) => { fill("#6d4636", (a, b) => Math.abs(a - x) < 1 && b > y - 3 && b <= y); for (let j = 0; j < 3; j++) { fill(dark, P(x - s * (1 - j * 0.22), y - 2 - j * s * 0.8, x + 0.5, y - 2 - s * 1.3 - j * s * 0.8, x + s * (1 - j * 0.22) + 1, y - 2 - j * s * 0.8)); fill(col, P(x - s * (1 - j * 0.22), y - 2 - j * s * 0.8, x + 0.5, y - 2 - s * 1.3 - j * s * 0.8, x + s * 0.2, y - 2 - j * s * 0.8)); } };
@@ -32193,18 +32392,38 @@ draw();
         ridge("#93a068", 43, 2, 0.13, 1);
         const fern = (x, y, s) => { for (let k = -3; k <= 3; k++) fill(k % 2 ? "#5f8a50" : "#7aa860", L(0.9, 0.5, x, y, x + k * s * 0.4, y - s * (1 - Math.abs(k) * 0.12), x + k * s * 0.75, y - s * (0.75 - Math.abs(k) * 0.16))); };
         fern(7, 50, 11); fern(W - 9, 50, 13); fern(W - 24, 48, 7);
+      } else if (shop) { // 金魚すくいの屋台
+        for (let x = (cx % 10) - 10, i = 0; x < W; x += 10, i++) fill(i % 2 ? "#f6ecd8" : "#c4463e", P(x, 4, x + 10, 4, x + 10, 12, x + 5, 15, x, 12));
+        dot("#6d4636", 0, 2, W, 2); for (const x of [cx - 34, cx + 32]) { dot("#6d4636", x, 4, 3, 44); dot("#8a5f45", x, 4, 1, 44); }
+        for (const x of [cx - 24, cx + 22]) { fill("#f0c15a", E(x, 21, 4.4, 5)); fill("#e88a3c", E(x + 1, 22, 2.4, 3.4)); dot("#5f4034", x - 2, 15, 5, 1); dot("#5f4034", x - 2, 26, 5, 1); }
+        dot("#4f7f9f", 0, 40, W, 8); dot("#94c9dd", 0, 40, W, 3); dot("#c3e6ef", 0, 40, W, 1); for (let i = 0; i < W / 9; i++) { const x = rnd(i) * W; dot(i % 3 ? "#e2653f" : "#2b2333", x, 43 + (i % 3), 3, 1); dot(i % 3 ? "#e2653f" : "#2b2333", x + 3, 42 + (i % 3), 1, 3); }
+      } else if (water) { // 水の中
+        fill(time === "night" ? "#12315a" : "#4f93b5", P(0, G, 8, 30, 20, 26, 30, 36, 44, G), P(W - 46, G, W - 30, 33, W - 18, 22, W - 6, 28, W, 40, W, G));
+        const weed = (x, h, col) => fill(col, L(1.6, 0.6, x, 50, x + 2, 50 - h * 0.3, x - 2, 50 - h * 0.65, x + 1, 50 - h));
+        weed(6, 24, "#3f8a5c"); weed(11, 15, "#5faa62"); weed(W - 8, 28, "#3f8a5c"); weed(W - 14, 17, "#5faa62"); weed(W - 4, 14, "#5faa62");
+        for (const [x, y, col] of [[20, 48, "#e58aa0"], [W - 24, 49, "#e88a3c"]]) for (const k of [-2, -1, 0, 1, 2]) fill(col, L(1, 0.8, x, y, x + k * 1.5, y - 4, x + k * 2.4, y - 8 + Math.abs(k)));
+      } else if (kind === "fish") { // 砂浜
+        dot("#4f9fc0", 0, 34, W, 14); dot("#7cc0d4", 0, 34, W, 1); for (let i = 0; i < W / 3; i++) dot(i % 2 ? "#a9dbe4" : "#3f87ac", rnd(i) * W, 36 + rnd(i + 40) * 9, 4, 1); dot("#f4f8f2", 0, 46, W, 1);
+        fill("#8a6347", L(1.2, 1, W - 12, 49, W - 14, 38, W - 10, 28)); for (const [a, b] of [[-9, 5], [-10, -1], [-2, -6], [6, -3], [8, 4]]) fill("#4f8a50", L(1.2, 0.5, W - 10, 28, W - 10 + a * 0.6, 26 + b * 0.6, W - 10 + a, 29 + b));
+      } else if (kind === "bird") { // 田んぼと電線
+        ridge("#8fb49a", 33, 5, 0.06, 2.4); ridge("#79a284", 38, 3, 0.1, 0.6);
+        for (let y = 41, k = 0; y < G; y += 2, k++) { dot(k % 2 ? "#a9cf6b" : "#8fbc5c", 0, y, W, 2); } for (let x = (cx % 12) - 12; x < W; x += 12) dot("#7aa850", x, 41, 1, 6);
+        for (const x of [9, W - 13]) { dot("#5a4a48", x, 8, 2, 40); dot("#7d6a62", x, 8, 1, 40); dot("#5a4a48", x - 4, 12, 10, 1); dot("#5a4a48", x - 3, 16, 8, 1); }
+        for (const [y, sag] of [[11, 4], [15, 4]]) for (let x = 0; x < W; x++) { const k = (x - 9) / (W - 22); dot("#3a3348", x, y + sag * 4 * Math.max(0, k * (1 - k)), 1, 1); }
+        for (const [x, f] of [[cx - 8, 1], [cx - 2, 0], [cx + 14, 1]]) { dot("#3a3348", x, 12, 3, 3); dot("#3a3348", f ? x - 1 : x + 3, 12, 1, 1); }
       } else { ridge("#9cc2a0", 36, 4, 0.06, 1); }
       dot(ground[1], 0, G, W, ROOM_H - G); dot(ground[0], 0, G, W, 1);
       for (let i = 0; i < W * 0.9; i++) { const x = rnd(i + 100) * W, y = G + 2 + rnd(i + 300) * (ROOM_H - G - 2); if (time === "space") { if (i % 6 === 0) { fill(ground[2], E(x, y, 3.4, 1.4)); dot(ground[0], x - 2, y + 2, 5, 1); } } else if (i % 3) dot(ground[2], x, y, 2, 1); else { dot(ground[0], x, y, 1, 2); dot(ground[0], x + 2, y, 1, 2); } }
-      if (time !== "space" && !["dragon", "dino"].includes(kind)) for (let i = 0; i < 7; i++) { const x = rnd(i + 700) * W, y = G + 3 + rnd(i + 800) * 10; dot(["#f4efe0", "#e8a0a8", "#f0c96a"][i % 3], x, y, 2, 2); }
+      if (time !== "space" && !["dragon", "dino", "fish"].includes(kind)) for (let i = 0; i < 7; i++) { const x = rnd(i + 700) * W, y = G + 3 + rnd(i + 800) * 10; dot(["#f4efe0", "#e8a0a8", "#f0c96a"][i % 3], x, y, 2, 2); }
       const tint = { evening: "rgba(150,50,80,.28)", night: "rgba(22,24,78,.55)", morning: "rgba(255,214,160,.12)" }[time];
       if (tint) { land.ctx.globalCompositeOperation = "source-atop"; dot(tint, 0, 0, W, ROOM_H); }
       sky.ctx.drawImage(land.c, 0, 0);
-      return { canvas: sky.c, sky: bands[0], dark: time === "night" || time === "space", cloudy: time !== "night" && time !== "space", land: land.c };
+      const night = time === "night" || time === "space", under = water && !shop;
+      return { canvas: sky.c, sky: bands[0], night, water: under, dark: night && !under, cloudy: !night && !under, land: land.c };
     }
 
     function petRoom(p) {
-      return `<button type="button" id="pet-room" class="pts block w-full mt-4" aria-label="${esc(p.name)}をなでる"><canvas aria-hidden="true"></canvas></button>`;
+      return `<button type="button" id="pet-room" class="pts block w-full mt-1" aria-label="${esc(p.name)}をなでる"><canvas aria-hidden="true"></canvas></button>`;
     }
     let petSayTimer = 0;
     function petSay(text, time = 2400) {
@@ -32218,38 +32437,43 @@ draw();
       clearTimeout(petSayTimer);
       petSayTimer = setTimeout(() => el.remove(), time);
     }
-    // お世話の画面を出したあとの動き。petFx：{ food: 食べ物の名前, evolved: 進化したか, from: 前の段階, level: レベルが上がったか }（コインをあげたあと）
+    // お世話の画面を出したあとの動き。petFx：{ id: ペット, food: 食べ物の名前, taste: 好み, over: 食べすぎ, evolved: 進化したか, from: 前の段階, level: レベルが上がったか }（コインをあげたあと）
     let petFx = null;
+    let petRefuse = null; // ごはんをいやがる（お世話の画面を出しているあいだ）
     function startPetRoom(p) {
       const room = $("#pet-room");
       if (!room) return;
       loadAppFont("dot");
       const cv = room.querySelector("canvas"), ctx = cv.getContext("2d");
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const mood = petMood(p), weak = mood === "weak", pick = (list) => list[Math.floor(Math.random() * list.length)], rand = (a, b) => a + Math.random() * (b - a);
-      let stage = petStage(petLevel(p.exp)), n = Math.min(stage, 6), gait = weak ? " " : petGait(p.kind, n);
+      const mood = p.mood, weak = mood === "weak", pick = (list) => list[Math.floor(Math.random() * list.length)], rand = (a, b) => a + Math.random() * (b - a);
+      const walk = () => { const g = weak ? " " : petGait(p.kind, n); return p.size === 2 && g === "h" ? "w" : g; }; // 太りすぎると、はねられない
+      const look1 = (st, t = 0, w = 0, look) => petFrame(p.kind, p.hue, st, mood, t, w, look, p.size);
+      let stage = petStage(petLevel(p.exp)), n = Math.min(stage, 6), gait = walk();
       let W = 0, scene = null, x = 0, goal = 0, flip = false, hop = 0, jump = -1, w = 0, tick = 0, rest = 16, idle = 0, blink = 0;
-      let evo = null, food = null, joy = 0, eat = 0;
+      let evo = null, food = null, joy = 0, eat = 0, sulk = 0;
       const parts = []; // { s: 絵の名前, x, y, vx, vy, life }
       const fit = () => { const v = Math.max(60, Math.ceil(room.clientWidth / ROOM_PX)); if (v !== W) { W = v; cv.width = W; cv.height = ROOM_H; cv.style.width = `${W * ROOM_PX}px`; cv.style.height = `${ROOM_H * ROOM_PX}px`; scene = petScene(p.kind, stage, W); } };
-      const pop = (list, count) => { if (calm) return; const top = ROOM_FLOOR - (PET_H - petFrame(p.kind, p.hue, stage, mood).box[1]); for (let i = 0; i < count; i++) parts.push({ s: list[i % list.length], x: W / 2 + x + rand(-16, 12), y: top + rand(0, 16), vx: rand(-0.3, 0.3), vy: rand(-0.9, -0.5), life: Math.round(rand(8, 16)), wait: Math.floor(i / 2) }); };
+      const pop = (list, count) => { if (calm) return; const top = ROOM_FLOOR - (PET_H - look1(stage).box[1]); for (let i = 0; i < count; i++) parts.push({ s: list[i % list.length], x: W / 2 + x + rand(-16, 12), y: top + rand(0, 16), vx: rand(-0.3, 0.3), vy: rand(-0.9, -0.5), life: Math.round(rand(8, 16)), wait: Math.floor(i / 2) }); };
       const draw = () => {
         fit();
         ctx.drawImage(scene.canvas, 0, 0);
         if (scene.dark) for (let i = 0; i < W / 4; i++) { const v = Math.sin(i * 78.233) * 43758.5; const r = v - Math.floor(v), sx = Math.floor(r * W), sy = Math.floor(((r * 977) % 1) * 36); if ((tick + i * 7) % 31 > 4) { ctx.fillStyle = i % 4 ? "#8f9ad0" : "#fffbe0"; ctx.fillRect(sx, sy, 1, 1); } }
-        else for (const [cx, cy, k] of [[0, 6, 1], [W * 0.62, 13, 0.7]]) {
+        else if (scene.cloudy) for (const [cx, cy, k] of [[0, 6, 1], [W * 0.62, 13, 0.7]]) {
           const a = Math.floor((cx + (calm ? 0 : tick / 14) * k) % (W + 30)) - 24;
           ctx.fillStyle = "rgba(255,253,242,.9)";
           ctx.fillRect(a + 3, cy, Math.round(8 * k), 2); ctx.fillRect(a, cy + 2, Math.round(20 * k), 2); ctx.fillRect(a + 9, cy - 2, Math.round(6 * k), 4); ctx.fillRect(a - 3, cy + 4, Math.round(26 * k), 1);
         }
+        if (scene.water) for (let i = 0; i < 5; i++) { const a = ((calm ? 20 : tick * 0.5) + i * 23) % 60; ctx.drawImage(petStamp("bubble"), Math.round(W * (0.1 + i * 0.2) + Math.sin(a / 5) * 2), Math.round(48 - a)); }
         if (scene.cloudy || scene.dark) ctx.drawImage(scene.land, 0, 0); // 星や雲は、山や地面のうしろ
         if (p.kind === "dino" && stage < 8) for (let i = 0; i < 4; i++) { const a = ((calm ? 0 : tick / 10) + i * 4) % 16; ctx.fillStyle = `rgba(230,220,220,${0.6 - a / 30})`; ctx.fillRect(Math.round((W >> 1) - 7 + a * 0.6), Math.round(10 - a), 2 + (a >> 2), 2 + (a >> 2)); }
+        if (p.gone) { if (!calm) for (const a of parts) if (a.wait <= 0) ctx.drawImage(petStamp(a.s), Math.round(a.x), Math.round(a.y)); return; } // 逃げだしていて、だれもいない
         const t = calm || weak ? 0 : (tick >> 2) & 1;
-        const asleep = idle > 80 && scene.dark && mood === "happy" && stage > 0;
+        const asleep = idle > 80 && scene.night && mood === "happy" && stage > 0;
         const eating = eat > 0 && (eat >> 1) & 1;
-        const look = weak ? "weak" : eating ? "eat" : joy > 0 ? "joy" : asleep || blink > 0 ? "blink" : "open";
-        const f = petFrame(p.kind, p.hue, evo ? evo.show : stage, mood, t, w, look);
-        const up = [0, 2, 5, 7, 8, 8, 7, 5, 2, 0][jump] || 0, lift = up + hop + (gait === "f" ? [0, 1, 2, 1][(tick >> 3) & 3] : 0);
+        const look = weak ? "weak" : eating ? "eat" : joy > 0 ? "joy" : sulk > 0 || asleep || blink > 0 ? "blink" : "open";
+        const f = look1(evo ? evo.show : stage, t, w, look);
+        const up = [0, 2, 5, 7, 8, 8, 7, 5, 2, 0][jump] || 0, lift = up + hop + (gait === "f" ? [0, 1, 2, 1][(tick >> 3) & 3] : gait === "s" && !food && !eat ? 7 + [0, 1, 2, 3, 3, 2, 1, 0][(tick >> 2) & 7] : 0);
         const px = Math.round(W / 2 + x - PET_W / 2), py = ROOM_FLOOR - PET_H - lift;
         // 影
         const sw = f.box[4] - f.box[3] + 3 - lift, sx = Math.round(W / 2 + x + (flip ? -1 : 1) * ((f.box[3] + f.box[4] + 1) / 2 - PET_W / 2) - sw / 2);
@@ -32272,6 +32496,7 @@ draw();
       const step = () => {
         tick++; idle++;
         if (joy > 0) joy--;
+        if (sulk > 0) sulk--;
         if (eat > 0) { eat--; if (food) { food.bite += 0.22; if (eat === 0) food = null; } }
         if (blink > 0) blink--; else if (Math.random() < 0.03) blink = 2;
         if (jump >= 0 && ++jump > 9) jump = -1;
@@ -32279,38 +32504,45 @@ draw();
         for (const a of parts) { if (a.wait > 0) { a.wait--; continue; } a.x += a.vx; a.y += a.vy; a.life--; }
         for (let i = parts.length - 1; i >= 0; i--) if (parts[i].life <= 0) parts.splice(i, 1);
         // 歩きまわる
-        if (calm || !"wh".includes(gait) || gait === " ") return;
-        const busy = joy > 0 || eat > 0 || food || evo || jump >= 0 || (idle > 80 && scene?.dark);
+        if (calm || p.gone || !"whs".includes(gait) || gait === " ") return;
+        const busy = joy > 0 || eat > 0 || food || evo || jump >= 0 || (idle > 80 && scene?.night);
         if (busy) { w = 0; hop = 0; rest = Math.max(rest, 8); return; }
-        if (rest > 0) { w = 0; hop = 0; if (--rest === 0) { const f = petFrame(p.kind, p.hue, stage, mood), range = Math.max(0, W / 2 - (f.box[2] - f.box[0]) / 2 - 2); goal = Math.round(rand(-range, range)); if (Math.abs(goal - x) < 6) rest = 10; } return; }
+        if (rest > 0) { w = 0; hop = 0; if (--rest === 0) { const f = look1(stage), range = Math.max(0, W / 2 - (f.box[2] - f.box[0]) / 2 - 2); goal = Math.round(rand(-range, range)); if (Math.abs(goal - x) < 6) rest = 10; } return; }
         const d = Math.sign(goal - x);
         if (!d) { rest = Math.round(rand(14, 44)); w = 0; hop = 0; return; }
         flip = d > 0;
-        if (gait === "w") { if (tick % 2 === 0) { x += d; w = (tick >> 2) & 1; } }
+        if (gait === "w" || gait === "s") { if (tick % (p.size === 2 ? 4 : 2) === 0) { x += d; w = gait === "w" ? (tick >> 2) & 1 : 0; } }
         else { hop = [0, 2, 3, 2, 0, 0][tick % 6]; if (hop) x += d; }
       };
       const run = (fn) => { try { fn(); } catch (e) { console.warn(e); clearInterval(timer); } };
       const timer = setInterval(() => { if (!cv.isConnected) { clearInterval(timer); return; } if (!document.hidden) run(() => { step(); draw(); }); }, 110);
       run(draw);
 
+      // そっぽを向く
+      const snub = (text) => { petSay(text); sulk = 16; flip = !flip; rest = 20; pop(["anger"], 2); };
+      petRefuse = () => { if (room.isConnected && !evo && !food) { room.closest(".modal-panel")?.scrollTo({ top: 0, behavior: "smooth" }); snub(pick(["ぷいっ", "いらない！", "たべたくない"])); } };
       // さわると喜ぶ
       room.onclick = () => {
         if (evo || food) return;
+        if (p.gone) { petSay("……だれも いない"); return; }
         idle = 0; blink = 0;
         if (stage === 0) { petSay(pick(["コンコン…", "もうすぐ うまれるよ", PET_VOICE[p.kind]])); jump = 0; return; }
+        if (p.hate) { snub(pick(["ふんっ", "さわらないで", "きらい！"])); return; }
         if (weak) { petSay(pick(["もう うごけない…", "ごはん ください…"])); return; }
         if (mood === "hungry") { petSay(pick(["おなか すいた…", "ごはん まだ？", "ぐうぅ〜…"])); jump = 0; return; }
-        if (Math.random() < 0.2) { flip = !flip; petSay(pick(["……。", "いま いそがしい", "なあに？"])); return; } // たまに、そっけない
+        if (p.size === 2 && Math.random() < 0.4) { petSay(pick(["ふう…ふう…", "うごくの しんどい", "もっと たべたい"])); return; }
+        if (Math.random() < (p.love >= 80 ? 0.05 : p.love < 40 ? 0.6 : 0.2)) { flip = !flip; petSay(pick(["……。", "いま いそがしい", "なあに？"])); return; } // たまに、そっけない
         jump = calm ? -1 : 0; joy = 14;
         petSay(pick([PET_VOICE[p.kind], PET_VOICE[p.kind], "だいすき！", "もっと なでて！", "いいかんじ", "えへへ"]));
         pop(["heart"], 4);
       };
 
-      const fx = petFx;
+      const fx = petFx?.id === p.id ? petFx : null;
       petFx = null;
+      if (p.gone) { petSay("……だれも いない", 4000); return; }
       if (!fx) {
         const h = new Date().getHours();
-        petSay(stage === 0 ? "コンコン…" : weak ? "ごはん ください…" : mood === "hungry" ? "おなか すいた…" : h < 5 ? "まだ おきてるの？" : h < 10 ? "おはよう！" : h < 18 ? PET_VOICE[p.kind] : "こんばんは！", 3000);
+        petSay(stage > 0 && p.hate && !weak ? "ふんっ" : stage === 0 ? "コンコン…" : weak ? "ごはん ください…" : mood === "hungry" ? "おなか すいた…" : h < 5 ? "まだ おきてるの？" : h < 10 ? "おはよう！" : h < 18 ? PET_VOICE[p.kind] : "こんばんは！", 3000);
         return;
       }
       room.closest(".modal-panel")?.scrollTo({ top: 0, behavior: "smooth" });
@@ -32321,9 +32553,12 @@ draw();
       food = { s: fx.food, y: calm ? to - 1 : -c.height, to, v: 1, bite: 0 };
       here(() => {
         food = null; eat = 0;
-        const done = () => { joy = 22; jump = calm ? -1 : 0; pop(fx.level ? ["star", "heart"] : ["heart"], fx.evolved ? 16 : fx.level ? 9 : 5); petSay(fx.evolved ? "しんか した！" : fx.level ? "レベルアップ！" : "おいしい！", fx.evolved ? 3500 : 2400); };
+        const done = () => {
+          if (!fx.evolved && !fx.level && fx.taste < 0) { snub(pick(["まずい…", "これ きらい！", "うええ…"])); return; }
+          joy = 22; jump = calm ? -1 : 0; pop(fx.level ? ["star", "heart"] : ["heart"], fx.evolved ? 16 : fx.level ? 9 : 5); petSay(fx.evolved ? "しんか した！" : fx.level ? "レベルアップ！" : fx.over ? "おなか ぱんぱん…" : fx.taste > 0 ? "これ だいすき！" : "おいしい！", fx.evolved ? 3500 : 2400);
+        };
         if (!fx.evolved) { done(); return; }
-        const end = () => { evo = null; stage = now; n = Math.min(stage, 6); gait = weak ? " " : petGait(p.kind, n); x = 0; W = 0; done(); };
+        const end = () => { evo = null; stage = now; n = Math.min(stage, 6); gait = walk(); x = 0; W = 0; done(); };
         if (calm) { end(); return; }
         // 前の姿と新しい姿の影が、だんだん速く入れかわる
         x = 0; petSay("……！？", 2400);
@@ -32334,47 +32569,66 @@ draw();
     }
 
     // プロフィールに出すペットのカード（own：自分のプロフィール編集画面。お世話の画面を開くボタンになる）
-    function petCard(p, own) {
-      const lv = petLevel(p.exp);
-      const inner = `${petArt(p, "w-20 h-20 shrink-0")}
+    function petCard(list, own) {
+      const p = list[0], lv = petLevel(p.exp), rest = list.slice(1), risk = own && list.some((x) => x.gone || x.mood === "weak");
+      const inner = `${petArt(p, `w-20 h-20 shrink-0 ${p.gone ? "grayscale opacity-40" : ""}`)}
         <div class="min-w-0 flex-1 text-left">
           <div class="font-bold text-sm text-slate-900 truncate">${esc(p.name)}</div>
           <div class="text-xs font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[petStage(lv)][1]}</div>
-          <div class="text-xs text-slate-500">${PET_MOODS[petMood(p)]}</div>
+          <div class="text-xs text-slate-500">${petState(p)}</div>
         </div>`;
-      const cls = "mt-4 w-full flex items-center gap-3 rounded-2xl bg-amber-50 ring-1 ring-amber-200 px-3 py-2";
+      const others = rest.length ? `<div class="mt-1 pt-2 border-t border-amber-200 flex flex-wrap gap-1.5">${rest.map((x) => `<span title="${esc(x.name)}（Lv.${petLevel(x.exp)}）">${petArt(x, `w-10 h-10 pt-still ${x.gone ? "grayscale opacity-40" : ""}`)}</span>`).join("")}</div>` : "";
+      const cls = "mt-4 w-full rounded-2xl bg-amber-50 ring-1 ring-amber-200 px-3 py-2", row = "flex items-center gap-3";
       return own
-        ? `<button type="button" data-action="open-pet" class="${cls} hover:brightness-95 transition">${inner}<span class="btn-chip shrink-0 text-xs bg-indigo-600 text-white">お世話する</span></button>`
-        : `<div class="${cls}">${inner}</div>`;
+        ? `<button type="button" data-action="open-pet" class="block ${cls} hover:brightness-95 transition"><div class="${row}">${inner}<span class="btn-chip shrink-0 text-xs ${risk ? "bg-rose-600" : "bg-indigo-600"} text-white">お世話する</span></div>${others}</button>`
+        : `<div class="${cls}"><div class="${row}">${inner}</div>${others}</div>`;
     }
-    async function fetchPet(id) {
-      const snap = await getDoc(petRef(id));
-      return snap.exists() ? snap.data({ serverTimestamps: "estimate" }) : null;
+    // ある人のペット（いまのようす）。逃げていないペットが先で、育っている順
+    async function fetchPets(uid) {
+      const snap = await getDocs(query(collection(db, "pets"), where(documentId(), "in", petIds(uid))));
+      return snap.docs.map((d) => petNow({ ...d.data({ serverTimestamps: "estimate" }), id: d.id })).sort((a, b) => a.gone - b.gone || b.exp - a.exp);
     }
     // 自分のプロフィール編集画面のペットの欄
     function loadProfilePet() {
       const slot = $("#my-pet");
       if (!slot) return;
-      fetchPet(state.me.id).then((p) => {
+      fetchPets(state.me.id).then((list) => {
         if (!slot.isConnected) return;
-        slot.innerHTML = p ? petCard(p, true) : `
+        slot.innerHTML = list.length ? petCard(list, true) : `
           <button type="button" data-action="open-pet" class="mt-4 w-full flex items-center gap-3 rounded-2xl border-2 border-dashed border-amber-300 px-3 py-2 hover:bg-amber-50 transition">
             ${petSprite("cat", 28, 0, "happy", "w-20 h-20 shrink-0")}
             <span class="flex-1 min-w-0 text-left"><span class="block font-bold text-sm text-slate-900">ペットを迎える</span><span class="block text-xs text-slate-500">${petCoins(PET_ADOPT)} コインで育てはじめよう</span></span>
           </button>`;
       }).catch((e) => { console.warn(e); if (slot.isConnected) slot.innerHTML = `<p class="mt-4 text-xs text-center text-slate-400">ペットを読み込めませんでした</p>`; });
     }
+    // アプリを開いたとき、逃げだしそうなペットがいれば知らせる（ペットを飼っている人だけ）
+    let petAlarmFor = null;
+    async function petAlarm() {
+      if (petAlarmFor === state.me?.id || !state.wallet?.pet || !featureOn("coins")) return;
+      const me = state.me;
+      petAlarmFor = me.id;
+      try {
+        const p = (await fetchPets(me.id)).find((x) => x.mood === "weak");
+        if (p && state.me === me) toast(`「${p.name}」がおなかをすかせて、${Number.isFinite(p.goneAt) ? `逃げだしそうです（${petLeft(p.goneAt)}）` : "ぐったりしています"}。プロフィールからごはんをあげてください`, "error");
+      } catch (e) { console.warn(e); }
+    }
 
     // ---- ペットの画面（プロフィールから開く） ----
     let petBusy = false;
-    async function openPet() {
+    let petList = [];      // 自分のペット（fetchPets の結果）
+    let petSel = null;     // お世話しているペットの ID
+    let petEditing = null; // 「名前・見た目」の画面で変えているペットの ID（迎えるときは null）
+    const petOf = (id) => petList.find((p) => p.id === id);
+    async function openPet(id = petSel) {
       if (!state.me) return;
       const me = state.me;
       if (!$("#pet-body")) openModal(`${modalHead("ペット", "", `data-action="profile"`)}<div id="pet-body" class="px-6 pb-6"><p class="py-10 text-center text-sm text-slate-400">読み込み中…</p></div>`);
       const body = $("#pet-body");
       try {
-        const p = await fetchPet(me.id);
+        const list = await fetchPets(me.id);
         if (!body.isConnected || state.me !== me) return;
+        petList = list;
+        const p = petOf(id) || list[0];
         if (p) renderPet(p); else renderPetForm(null);
       } catch (e) {
         console.error(e);
@@ -32382,40 +32636,87 @@ draw();
       }
     }
     const petCoinBar = () => `<div class="flex items-center gap-2 rounded-xl bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-sm"><span class="text-slate-500">Chatterコイン</span><span id="pet-coins" class="ml-auto font-bold text-amber-700 tabular-nums">${petCoins(walletCoins())}</span></div>`;
+    const petBar = (label, right, pct, color) => `<div><div class="flex text-xs text-slate-500 mb-1"><span>${label}</span><span class="ml-auto tabular-nums">${right}</span></div><div class="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${pct}%"></div></div></div>`;
+    // 飼っているペットの一覧（横に並べて、押すと切り替わる）
+    const petStrip = () => `<div class="mt-3 -mx-6 px-6 pt-1 pb-3 flex gap-2 overflow-x-auto">${petList.map((p) => `
+      <button type="button" data-action="pick-pet" data-id="${esc(p.id)}" aria-pressed="${p.id === petSel}" class="relative shrink-0 w-16 rounded-2xl px-1 pt-1 pb-1.5 transition ${p.id === petSel ? "bg-indigo-50 ring-2 ring-indigo-500" : "bg-white ring-1 ring-slate-200 hover:bg-slate-50"}">
+        ${petArt(p, `w-12 h-12 mx-auto ${p.gone ? "pt-still grayscale opacity-40" : ""}`)}
+        <span class="block truncate text-center text-[11px] font-semibold text-slate-600">${esc(p.name)}</span>
+        ${p.mood === "happy" ? "" : `<span class="absolute right-1 top-1 rounded-full px-1.5 text-[10px] font-bold text-white ${p.mood === "hungry" ? "bg-amber-600" : "bg-rose-600"}">${p.gone ? "家出" : p.mood === "weak" ? "限界" : "空腹"}</span>`}
+      </button>`).join("")}${petList.length < PET_SLOTS ? `
+      <button type="button" data-action="adopt-pet" class="shrink-0 w-16 min-h-[5rem] rounded-2xl border-2 border-dashed border-amber-300 text-xs font-semibold text-amber-700 hover:bg-amber-50 transition"><span class="block text-xl leading-none">＋</span>迎える</button>` : ""}</div>`;
 
     function renderPet(p) {
       const body = $("#pet-body");
       if (!body) return;
+      petSel = p.id;
       const lv = petLevel(p.exp), stage = petStage(lv);
       const from = petTotal(lv), to = petTotal(lv + 1);
-      const full = Math.round(petFull(p) * 100);
+      const full = Math.round(p.full * 100);
       const nextStage = PET_STAGES[stage + 1];
-      const bar = (pct, color) => `<div class="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${pct}%"></div></div>`;
-      const feedBtn = (amount, title, sub) => `<button type="button" data-action="feed-pet" data-amount="${amount}" class="w-full flex items-center gap-3 rounded-2xl bg-white ring-1 ring-slate-200 px-4 py-2.5 text-left hover:bg-slate-50 transition">
-        <span class="flex-1 min-w-0"><span class="block text-sm font-semibold text-slate-800">${title}</span><span class="block text-xs text-slate-500">${sub}</span></span>
-        <span class="shrink-0 text-sm font-bold text-amber-700 tabular-nums">${petCoins(amount)}</span></button>`;
-      body.innerHTML = `
+      const [like, hate] = PET_TASTE[p.kind] || [];
+      const head = `
         ${petCoinBar()}
+        ${petStrip()}
         ${petRoom(p)}
         <div class="mt-2 flex flex-col items-center text-center">
           <div class="text-lg font-bold text-slate-900 break-words max-w-full">${esc(p.name)}</div>
           <div class="text-sm font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[stage][1]}</div>
-          <div class="text-xs text-slate-500 mt-0.5">${PET_MOODS[petMood(p)]}</div>
-        </div>
+          <div class="text-xs text-slate-500 mt-0.5">${petState(p)}</div>
+        </div>`;
+      const show = (html) => {
+        body.innerHTML = html;
+        // 選んでいるペットが見えるように、一覧を横に動かす
+        const on = body.querySelector(`[data-action="pick-pet"][aria-pressed="true"]`);
+        if (on) on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.clientWidth / 2 + on.offsetWidth / 2;
+        startPetRoom(p);
+      };
+      if (p.gone) {
+        show(`${head}
+          <p class="mt-4 rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-700 leading-relaxed">「${esc(p.name)}」は、おなかがすきすぎて逃げだしてしまいました（${petDay(p.goneAt)}）。さがして連れもどすと、育ったまま帰ってきます。</p>
+          <button type="button" data-action="pet-back" class="btn-primary w-full mt-3">${petCoins(petBack(p.exp))} で連れもどす</button>
+          <button type="button" data-action="release-pet" class="btn-secondary w-full mt-2">お別れする</button>`);
+        return;
+      }
+      const feedBtn = (amount, title, sub) => `<button type="button" data-action="feed-pet" data-amount="${amount}" class="w-full flex items-center gap-3 rounded-2xl bg-white ring-1 ring-slate-200 px-4 py-2.5 text-left hover:bg-slate-50 transition">
+        <span class="flex-1 min-w-0"><span class="block text-sm font-semibold text-slate-800">${title}</span><span class="block text-xs text-slate-500">${sub}</span></span>
+        <span class="shrink-0 text-sm font-bold text-amber-700 tabular-nums">${petCoins(amount)}</span></button>`;
+      const left = (food) => p.stock.filter((f) => f === food).length;
+      const plan = petNow(p, Infinity); // 買いだめを食べ終わるまで
+      const warn = p.mood === "weak" ? `${Number.isFinite(p.goneAt) ? `${petLeft(p.goneAt)}で逃げだします。` : ""}ごはんをあげてください`
+        : p.hate ? "きらわれています。好物しか食べてくれません"
+        : p.size === 2 ? "太りすぎて、おなかが早くすきます。好物ばかりあげないようにしましょう"
+        : p.size === 1 ? "太ってきました。好物のほかのごはんをあげると、やせていきます" : "";
+      show(`${head}
+        ${warn ? `<p class="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-center text-xs font-semibold text-rose-700">${warn}</p>` : ""}
+        ${p.ate ? `<p class="mt-3 text-center text-xs text-slate-500">るすのあいだに、買いだめのごはんを ${p.ate} 食たべました</p>` : ""}
         <div class="mt-4 space-y-3">
-          <div><div class="flex text-xs text-slate-500 mb-1"><span>次のレベルまで</span><span class="ml-auto tabular-nums">あと ${petCoins(to - p.exp)}</span></div>${bar(Math.floor((p.exp - from) / (to - from) * 100), "bg-indigo-500")}</div>
-          <div><div class="flex text-xs text-slate-500 mb-1"><span>満腹度</span><span class="ml-auto tabular-nums">${full}%</span></div>${bar(full, full > 50 ? "bg-emerald-500" : "bg-rose-500")}</div>
+          ${petBar("満腹度", `${full}%`, full, p.mood === "happy" ? "bg-emerald-500" : "bg-rose-500")}
+          ${petBar("なつき度", petLoveName(p.love), p.love, p.hate ? "bg-rose-500" : "bg-pink-500")}
+          ${petBar("次のレベルまで", `あと ${petCoins(to - p.exp)}`, Math.floor((p.exp - from) / (to - from) * 100), "bg-indigo-500")}
           ${nextStage ? `<p class="text-xs text-center text-slate-500">Lv.${nextStage[0]} で「${nextStage[1]}」に進化します</p>` : ""}
         </div>
-        <div class="mt-5 space-y-2">
-          ${feedBtn(petMeal(p.exp), `${petIcon("rice")}ごはん`, "満腹になります。育つほど高くなります")}
-          ${feedBtn(Math.max(PET_MEAL_MIN, to - p.exp), `${petIcon("meat")}ごちそう`, "レベルが1つ上がります")}
-          ${feedBtn(Math.max(PET_MEAL_MIN, petTotal(lv + 10) - p.exp), `${petIcon("cake")}フルコース`, "レベルが10上がります")}
+        <div class="mt-5 flex items-baseline gap-2"><h3 class="text-sm font-bold text-slate-800">ごはん</h3><span class="text-xs text-slate-500">満腹度 +50%</span><span class="ml-auto text-xs font-bold text-amber-700 tabular-nums">1食 ${petCoins(petMeal(p.exp))}</span></div>
+        <div class="mt-2 grid grid-cols-3 gap-2">${PET_FOODS.map(([id, label]) => `
+          <button type="button" data-action="pet-food" data-food="${id}" class="relative flex flex-col items-center rounded-2xl ring-1 px-1 pt-3 pb-2 transition ${id === like ? "bg-rose-50 ring-rose-200" : "bg-white ring-slate-200 hover:bg-slate-50"}">
+            <span class="h-9 flex items-center">${petIcon(id, 3)}</span><span class="mt-1 text-xs font-semibold text-slate-700">${label}</span>
+            ${id === like ? `<span class="absolute left-1.5 top-1 text-[10px] font-bold text-rose-600">好物</span>` : id === hate ? `<span class="absolute left-1.5 top-1 text-[10px] font-bold text-slate-400">苦手</span>` : ""}
+            ${left(id) ? `<span class="absolute right-1.5 top-1 rounded-full bg-indigo-600 px-1.5 text-[10px] font-bold text-white tabular-nums">${left(id)}</span>` : ""}
+          </button>`).join("")}</div>
+        <div class="mt-2 flex items-center gap-3 rounded-2xl bg-slate-50 ring-1 ring-slate-100 px-4 py-3">
+          <div class="min-w-0 flex-1"><div class="text-sm font-semibold text-slate-800">買いだめ：${p.stock.length} 食</div>
+            <div class="text-xs text-slate-500">${!p.stock.length ? "買っておくと、自動で食べます" : plan.stock.length ? "好物が足りません" : `${petDay(plan.emptyAt)}ごろまで、自動で食べます`}</div></div>
+          <button type="button" data-action="pet-stock" class="btn-chip shrink-0 text-xs bg-indigo-600 text-white">買いだめする</button>
+        </div>
+        <h3 class="mt-5 text-sm font-bold text-slate-800">育てる</h3>
+        <div class="mt-2 space-y-2">
+          ${feedBtn(Math.max(PET_GIVE_MIN, to - p.exp), `${petIcon("pudding")}ごちそう`, "レベルが1つ上がります")}
+          ${feedBtn(Math.max(PET_GIVE_MIN, petTotal(lv + 10) - p.exp), `${petIcon("cake")}フルコース`, "レベルが10上がります")}
         </div>
         <form id="form-pet-feed" class="mt-4">
           <label class="label" for="pet-amount">コインの数を決めてあげる</label>
           <div class="flex gap-2">
-            <input id="pet-amount" name="amount" type="number" inputmode="numeric" class="input" min="${PET_MEAL_MIN}" step="1" placeholder="${PET_MEAL_MIN}以上" required />
+            <input id="pet-amount" name="amount" type="number" inputmode="numeric" class="input" min="${PET_GIVE_MIN}" step="1" placeholder="${PET_GIVE_MIN}以上" required />
             <button type="submit" class="btn-primary shrink-0 px-5">あげる</button>
           </div>
           <p class="form-error mt-2" hidden></p>
@@ -32424,14 +32725,14 @@ draw();
           <button type="button" data-action="edit-pet" class="btn-secondary">名前・見た目</button>
           <button type="button" data-action="pet-ranking" class="btn-secondary">ランキング</button>
         </div>
-        <p class="mt-4 text-xs text-slate-400 text-center leading-relaxed">これまでに使ったコイン：${p.exp.toLocaleString()}<br>使ったコインは戻せません。お腹がすいてもレベルは下がりません</p>`;
-      startPetRoom(p);
+        <p class="mt-4 text-xs text-slate-400 text-center leading-relaxed">これまでに使ったコイン：${p.exp.toLocaleString()}<br>使ったコインは戻せません。満腹度が 0% のまま2日たつと逃げだします</p>`);
     }
 
     // ペットを迎える（p が null）・名前や見た目を変える画面
     function renderPetForm(p) {
       const body = $("#pet-body");
       if (!body) return;
+      petEditing = p?.id || null;
       const kind = p?.kind || "cat", hue = p?.hue ?? 28;
       const stage = p ? petStage(petLevel(p.exp)) : 2;
       body.innerHTML = `
@@ -32441,44 +32742,141 @@ draw();
           <div id="pet-growth" class="grid grid-cols-5 gap-1 rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-2"></div>
           ${p ? "" : `<p class="text-xs text-center text-slate-500">はじめはたまごです。コインをあげて育てると、姿が変わっていきます</p>`}
           <div><span class="label">種類</span><div class="grid grid-cols-3 gap-2 mt-1">${PET_KINDS.map(([id, label]) => `
-            <label class="cursor-pointer"><input type="radio" name="kind" value="${id}" class="peer sr-only" ${id === kind ? "checked" : ""} /><span class="flex flex-col items-center rounded-xl ring-1 ring-slate-200 py-2 text-center text-xs font-semibold text-slate-600 peer-checked:bg-indigo-50 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-checked:text-indigo-700 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400"><span data-pet-kind="${id}"></span>${label}</span></label>`).join("")}</div></div>
+            <label class="cursor-pointer"><input type="radio" name="kind" value="${id}" class="peer sr-only" ${id === kind ? "checked" : ""} /><span class="flex flex-col items-center rounded-xl ring-1 ring-slate-200 py-2 text-center text-xs font-semibold text-slate-600 peer-checked:bg-indigo-50 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-checked:text-indigo-700 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400"><span data-pet-kind="${id}"></span>${label}</span></label>`).join("")}</div>
+            <p id="pet-taste" class="mt-2 text-xs text-center text-slate-500"></p></div>
           <div><span class="label">色</span><div class="flex flex-wrap gap-2 mt-1">${PET_HUES.map(([v, label]) => `
             <label class="cursor-pointer" title="${label}"><input type="radio" name="hue" value="${v}" class="peer sr-only" aria-label="${label}" ${v === hue ? "checked" : ""} /><span class="block w-9 h-9 rounded-full ring-offset-2 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-focus-visible:ring-2" style="background:hsl(${v} 75% 70%)"></span></label>`).join("")}</div></div>
           <div><label class="label" for="pet-name">名前</label><input id="pet-name" name="name" class="input" maxlength="${PET_NAME_MAX}" value="${esc(p?.name || "")}" required /></div>
           ${p ? `<p class="text-xs text-slate-500">名前の変更は無料です。種類か色を変えると ${petCoins(PET_CHANGE)} かかります（育ちにも加わります）</p>` : ""}
           <p class="form-error" hidden></p>
           <button type="submit" class="btn-primary w-full">${p ? "変更する" : `${petCoins(PET_ADOPT)} で迎える`}</button>
-          ${p ? `<button type="button" data-action="open-pet" class="btn-secondary w-full">もどる</button>` : ""}
+          ${petList.length ? `<button type="button" data-action="open-pet" class="btn-secondary w-full">もどる</button>` : ""}
+          ${p ? `<button type="button" data-action="release-pet" class="btn-danger-ghost w-full">お別れする</button>` : ""}
         </form>`;
       const form = $("#form-pet");
       const preview = () => {
         const f = new FormData(form), k = f.get("kind"), hu = f.get("hue");
         $("#pet-preview").innerHTML = petSprite(k, hu, stage, "happy", "w-36 h-36");
         $("#pet-growth").innerHTML = [0, 2, 3, 5, 6].map((st) => `<div class="flex flex-col items-center min-w-0">${petSprite(k, hu, st, "happy", "w-full max-w-[3.5rem] aspect-square pt-still")}<span class="text-[10px] font-semibold text-slate-500">${PET_STAGES[st][1]}</span></div>`).join("");
+        $("#pet-taste").textContent = `好物：${petFoodName(PET_TASTE[k][0])}　苦手：${petFoodName(PET_TASTE[k][1])}`;
         form.querySelectorAll("[data-pet-kind]").forEach((el) => { el.innerHTML = petSprite(el.dataset.petKind, hu, 3, "happy", "w-16 h-16 pt-still"); });
       };
       form.addEventListener("change", preview);
       preview();
+      $("#modal-root .modal-panel")?.scrollTo({ top: 0 });
     }
 
-    // ペットにコインを使う取引。make(ペットの文書 か null, コインを使ったあとの exp) が、ペットの文書に書く項目を返す
-    async function spendOnPet(amount, make) {
+    // 買いだめの画面
+    function renderPetStock(p) {
+      const body = $("#pet-body"), room = PET_STOCK_MAX - (p?.stock.length || 0);
+      if (!body || !p) return;
+      const opt = (id, label, art) => `<label class="cursor-pointer"><input type="radio" name="food" value="${id}" class="peer sr-only" ${id ? "" : "checked"} /><span class="flex flex-col items-center justify-end h-full rounded-xl ring-1 ring-slate-200 px-0.5 py-2 text-center text-[10px] font-semibold text-slate-600 peer-checked:bg-indigo-50 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-checked:text-indigo-700 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400"><span class="h-8 flex items-center">${art}</span>${label}</span></label>`;
+      body.innerHTML = `
+        ${petCoinBar()}
+        <form id="form-pet-stock" class="mt-4 space-y-4">
+          <div class="text-center"><h3 class="font-bold text-slate-900">「${esc(p.name)}」の買いだめ</h3>
+            <p class="mt-1 text-xs text-slate-500 leading-relaxed">満腹度が半分になるたびに、自動で1食たべます（1日に1食くらい）。アプリを開いていなくても食べます。</p></div>
+          ${room > 0 ? `
+          <div class="grid grid-cols-5 gap-1.5">${opt("", "おまかせ", petIcon("bento"))}${PET_FOODS.map(([id, label]) => opt(id, label, petIcon(id))).join("")}</div>
+          <p id="pet-stock-note" class="text-xs text-center text-slate-500"></p>
+          <div><label class="label" for="pet-count">何食買いますか？</label>
+            <input id="pet-count" name="count" type="number" inputmode="numeric" class="input" min="1" max="${room}" step="1" value="${Math.min(7, room)}" required />
+            <div class="mt-2 flex gap-2">${[7, 14, 30].filter((n) => n <= room).map((n) => `<button type="button" data-n="${n}" class="btn-chip text-xs bg-slate-100 text-slate-700">${n} 食</button>`).join("")}</div></div>
+          <p class="form-error" hidden></p>
+          <button type="submit" class="btn-primary w-full"></button>` : `<p class="text-sm text-center text-slate-500">これ以上は買いだめできません（${PET_STOCK_MAX} 食まで）</p>`}
+          <button type="button" data-action="open-pet" class="btn-secondary w-full">もどる</button>
+        </form>`;
+      $("#modal-root .modal-panel")?.scrollTo({ top: 0 });
+      const form = $("#form-pet-stock");
+      if (room <= 0) return;
+      const show = () => {
+        const f = new FormData(form), food = f.get("food"), n = Math.max(0, Math.floor(Number(f.get("count")) || 0)), t = petTaste(p.kind, food);
+        form.querySelector("[type=submit]").textContent = `${petCoins(n * petMeal(p.exp))} で買う`;
+        $("#pet-stock-note").textContent = !food ? "好物とほかのごはんを、太らないようにまぜます" : t > 0 ? "好物です。こればかりだと太ります" : t < 0 ? "苦手です。食べさせ続けると、きらわれます" : p.hate ? "きらわれているので、いまは食べてくれません" : "好きでも苦手でもないごはんです";
+      };
+      form.addEventListener("input", show);
+      form.addEventListener("click", (e) => { const b = e.target.closest("[data-n]"); if (b) { form.elements.count.value = b.dataset.n; show(); } });
+      show();
+    }
+    // おまかせで買うときの組み合わせ：太らない範囲で好物をまぜる
+    function petMix(p, count) {
+      const list = [], like = PET_TASTE[p.kind][0], plain = PET_FOODS.map(([id]) => id).filter((id) => !petTaste(p.kind, id));
+      let fat = p.fat, love = p.love;
+      for (let i = 0; i < count; i++) {
+        const good = fat < 30 || love < PET_HATE;
+        list.push(good ? like : plain[i % plain.length]);
+        fat = Math.max(0, fat + (good ? 10 : -6));
+        love += good ? 8 : 1;
+      }
+      return list;
+    }
+
+    // 利用者にそのまま見せるエラー
+    const petError = (msg) => Object.assign(new Error(msg), { pet: true });
+    // ペットの文書（とコイン）を書きかえる取引。act(s) は、いまのようす s（petNow の結果。いなければ null）を書きかえて、
+    // { cost：使うコイン, fill：満腹にするか, set：ほかに書く項目 } を返す
+    async function petTx(id, act) {
       const me = state.me;
       return runTransaction(db, async (tx) => {
         const wref = doc(db, "users", me.id, "wallet", "main");
         const wsnap = await tx.get(wref);
-        const psnap = await tx.get(petRef(me.id));
+        const psnap = await tx.get(petRef(id));
         const w = wsnap.exists() ? wsnap.data() : {};
         const p = psnap.exists() ? psnap.data() : null;
-        const cost = typeof amount === "function" ? amount(p) : amount;
-        if ((w.coins || 0) < cost) throw new Error("Chatterコインが足りません");
-        const exp = cost ? (w.pet || 0) + cost : p.exp;
-        if (!Number.isSafeInteger(exp)) throw new Error("これ以上コインをあげられません");
-        const data = { ...make(p, cost), ...(cost ? { exp } : {}), updatedAt: serverTimestamp() };
-        if (cost) tx.update(wref, { coins: w.coins - cost, pet: exp, updatedAt: serverTimestamp() });
-        if (p) tx.update(petRef(me.id), data); else tx.set(petRef(me.id), data);
-        return { before: p, exp };
+        const s = p ? petNow(p) : null;
+        const { cost = 0, fill = false, set = {} } = act(s);
+        if ((w.coins || 0) < cost) throw petError("Chatterコインが足りません");
+        const exp = (p?.exp || 0) + cost, total = (w.pet || 0) + cost;
+        if (!Number.isSafeInteger(exp) || !Number.isSafeInteger(total)) throw petError("これ以上コインをあげられません");
+        const ate = !!s && s.eaten !== (p.eaten ?? 0);
+        // 前からいるペットには、ごはんをあげたときにはじめて love などを付ける（そこから、逃げだすことがあるようになる）
+        const grown = s && ("eaten" in p || ate || fill || s.stock.length > 0);
+        const data = {
+          ...(grown ? { love: s.love, fat: s.fat, stock: s.stock, eaten: s.eaten } : {}),
+          ...(fill ? { fedAt: serverTimestamp() } : ate ? { fedAt: new Date(Math.round(s.fed)) } : {}),
+          ...set, ...(cost ? { exp } : {}), updatedAt: serverTimestamp(),
+        };
+        if (cost) tx.update(wref, { coins: w.coins - cost, pet: total, petId: id, updatedAt: serverTimestamp() });
+        if (p) tx.update(petRef(id), data); else tx.set(petRef(id), data);
+        return { before: s, exp };
       });
+    }
+    const petReady = () => !petBusy && !!state.me && !isRestricted(state.me) && state.walletLoaded;
+    // ペットに何かする（fn はコインを使う前に ask(コイン) で確かめる。false ならやめる）。終わったらお世話の画面を出し直す
+    async function petDo(p, failMsg, fn) {
+      if (!p || !petReady()) return;
+      const me = state.me;
+      let asked = false;
+      // 多いとき（10万以上か、持っているコインの半分以上）は、本当に使うかを聞く
+      const ask = async (amount) => {
+        const coins = walletCoins();
+        if (coins < amount) throw petError("Chatterコインが足りません");
+        if (amount < 100000 && amount * 2 < coins) return true;
+        asked = true;
+        return confirmDialog({
+          title: "コインを使いますか？",
+          message: `「${esc(p.name)}」に <b class="text-amber-700">${petCoins(amount)}</b> コインを使います。<br>コイン：${coins.toLocaleString()} → <b>${(coins - amount).toLocaleString()}</b><br><span class="text-xs text-slate-400">使ったコインは戻せません。</span>`,
+          ok: "使う",
+        });
+      };
+      petBusy = true;
+      try {
+        await fn(ask, me);
+      } catch (e) {
+        console.error(e);
+        if (state.me === me) toast(e.pet ? e.message : failMsg, "error");
+      } finally {
+        petBusy = false;
+        // 確認の画面に置きかわっていれば閉じているので、開き直す（ほかの画面を開いていたら何もしない）
+        if (state.me === me && ($("#pet-body") || (asked && $("#modal-root").hidden))) openPet(p.id);
+      }
+    }
+    // コインを使ったあとの演出とお知らせ
+    function petAfter(id, r, food, more) {
+      const a = petLevel(r.before.exp), b = petLevel(r.exp);
+      petFx = { id, food, level: b > a, evolved: petStage(b) > petStage(a), from: petStage(a), ...more };
+      if (petStage(b) > petStage(a)) toast(`🎉 「${PET_STAGES[petStage(b)][1]}」に進化しました！（Lv.${b}）`);
+      else if (b > a) toast(`⬆️ レベルが ${b} に上がりました！`);
     }
 
     // 迎える・名前や見た目を変える
@@ -32488,68 +32886,125 @@ draw();
       if (name.length > PET_NAME_MAX) throw new Error(`名前は${PET_NAME_MAX}文字以内で入力してください。`);
       const kind = String(fd.get("kind")), hue = Number(fd.get("hue"));
       if (petBusy || !state.me || isRestricted(state.me)) return;
+      const me = state.me, editing = petEditing;
+      const id = editing || petIds(me.id).find((x) => !petOf(x));
+      if (!id) throw new Error(`飼えるのは${PET_SLOTS}匹までです。`);
       petBusy = true;
-      const me = state.me;
       try {
-        const r = await spendOnPet(
-          (p) => (!p ? PET_ADOPT : p.kind === kind && p.hue === hue ? 0 : PET_CHANGE),
-          (p) => ({ name, kind, hue, ...(p ? {} : { fedAt: serverTimestamp(), createdAt: serverTimestamp() }) }));
+        await petTx(id, (s) => {
+          if (!!s !== !!editing) throw petError("ほかの画面でペットが変わりました。開き直してください");
+          if (s) return { cost: s.kind === kind && s.hue === hue ? 0 : PET_CHANGE, set: { name, kind, hue } };
+          return { cost: PET_ADOPT, set: { name, kind, hue, love: 50, fat: 0, stock: [], eaten: 0, fedAt: serverTimestamp(), createdAt: serverTimestamp() } };
+        });
         if (state.me !== me) return;
-        toast(r.before ? "ペットを変更しました" : `「${name}」を迎えました！`);
-        if ($("#pet-body")) await openPet();
+        toast(editing ? "ペットを変更しました" : `「${name}」を迎えました！`);
+        if ($("#pet-body")) await openPet(id);
       } catch (e) {
         console.error(e);
-        throw new Error(e.message === "Chatterコインが足りません" ? "Chatterコインが足りません。" : "保存できませんでした。");
+        throw new Error(e.pet ? `${e.message}。` : "保存できませんでした。");
       } finally { petBusy = false; }
     }
 
-    // コインをあげる。多いとき（10万以上か、持っているコインの半分以上）は確かめる
-    async function feedPet(amount) {
-      if (petBusy || !state.me || isRestricted(state.me) || !state.walletLoaded) return;
-      const coins = walletCoins();
-      if (!Number.isSafeInteger(amount) || amount < PET_MEAL_MIN) { toast(`${PET_MEAL_MIN} コイン以上あげてください`, "error"); return; }
-      if (coins < amount) { toast("Chatterコインが足りません", "error"); return; }
-      petBusy = true;
-      const me = state.me;
-      let asked = false;
-      try {
-        if (amount >= 100000 || amount * 2 >= coins) {
-          asked = true;
-          const ok = await confirmDialog({
-            title: "コインをあげますか？",
-            message: `ペットに <b class="text-amber-700">${petCoins(amount)}</b> コインを使います。<br>コイン：${coins.toLocaleString()} → <b>${(coins - amount).toLocaleString()}</b><br><span class="text-xs text-slate-400">使ったコインは戻せません。</span>`,
-            ok: "あげる",
-          });
-          if (!ok) return;
-        }
-        const r = await spendOnPet(amount, (p, cost) => {
-          if (!p) throw new Error("ペットがいません");
-          return cost >= petMeal(p.exp) ? { fedAt: serverTimestamp() } : {};
+    // ごはんを1食あげる（買いだめがあればそれを使い、なければ買う）
+    function feedMeal(food) {
+      const p = petOf(petSel), taste = p && petTaste(p.kind, food);
+      if (!p || p.gone) return;
+      if (p.hate && taste <= 0) { petRefuse?.(); return; }
+      return petDo(p, "ごはんをあげられませんでした", async (ask) => {
+        if (!p.stock.includes(food) && !await ask(petMeal(p.exp))) return;
+        let over = false;
+        const r = await petTx(p.id, (s) => {
+          if (!s || s.gone) throw petError("ペットがいません");
+          const i = s.stock.indexOf(food);
+          if (i >= 0) s.stock.splice(i, 1);
+          over = s.full > 0.9;
+          petBite(s, food, Date.now());
+          return { cost: i >= 0 ? 0 : petMeal(s.exp) };
         });
-        if (state.me !== me) return;
-        const a = petLevel(r.before.exp), b = petLevel(r.exp);
-        petFx = { food: b - a >= 10 ? "cake" : b > a ? "meat" : amount === petMeal(r.before.exp) ? "rice" : "cookie", level: b > a, evolved: petStage(b) > petStage(a), from: petStage(a) };
-        toast(petStage(b) > petStage(a) ? `🎉 「${PET_STAGES[petStage(b)][1]}」に進化しました！（Lv.${b}）` : b > a ? `⬆️ レベルが ${b} に上がりました！` : "コインをあげました");
+        petAfter(p.id, r, food, { taste, over });
+      });
+    }
+
+    // ごはんを買いだめする
+    function buyPetStock(fd) {
+      const p = petOf(petSel), food = String(fd.get("food") ?? ""), count = Number(fd.get("count"));
+      if (!p || p.gone) return;
+      if (!Number.isInteger(count) || count < 1 || p.stock.length + count > PET_STOCK_MAX) throw new Error(`買いだめできるのは ${PET_STOCK_MAX} 食までです（いま ${p.stock.length} 食）。`);
+      if (walletCoins() < count * petMeal(p.exp)) throw new Error("Chatterコインが足りません。");
+      const list = food ? Array(count).fill(food) : petMix(p, count);
+      return petDo(p, "買いだめできませんでした", async (ask) => {
+        if (!await ask(count * petMeal(p.exp))) return;
+        await petTx(p.id, (s) => {
+          if (!s || s.gone) throw petError("ペットがいません");
+          if (s.stock.length + count > PET_STOCK_MAX) throw petError("これ以上は買いだめできません");
+          // おなかがすいていれば、買ったごはんをその場で食べる
+          Object.assign(s, petNow({ ...s, stock: [...s.stock, ...list], updatedAt: new Date() }));
+          return { cost: count * petMeal(s.exp) };
+        });
+        toast(`ごはんを ${count} 食、買いだめしました`);
+      });
+    }
+
+    // コインをあげて育てる
+    function feedPet(amount) {
+      const p = petOf(petSel);
+      if (!p || p.gone) return;
+      if (!Number.isSafeInteger(amount) || amount < PET_GIVE_MIN) { toast(`${PET_GIVE_MIN} コイン以上あげてください`, "error"); return; }
+      return petDo(p, "コインをあげられませんでした", async (ask) => {
+        if (!await ask(amount)) return;
+        const r = await petTx(p.id, (s) => {
+          if (!s || s.gone) throw petError("ペットがいません");
+          return { cost: amount, fill: amount >= 2 * petMeal(s.exp) };
+        });
+        const up = petLevel(r.exp) - petLevel(r.before.exp);
+        petAfter(p.id, r, up >= 10 ? "cake" : up > 0 ? "pudding" : "cookie");
+      });
+    }
+
+    // 逃げだしたペットを連れもどす
+    function bringPetBack() {
+      const p = petOf(petSel);
+      if (!p?.gone) return;
+      return petDo(p, "連れもどせませんでした", async (ask) => {
+        if (!await ask(petBack(p.exp))) return;
+        await petTx(p.id, (s) => {
+          if (!s?.gone) throw petError("もう帰ってきています");
+          return { cost: petBack(s.exp), fill: true };
+        });
+        toast(`「${p.name}」が帰ってきました！`);
+      });
+    }
+
+    // お別れする（文書を消す。使ったコインは戻らない）
+    async function releasePet() {
+      const p = petOf(petSel);
+      if (!p || !petReady()) return;
+      const me = state.me;
+      petBusy = true;
+      try {
+        if (!await confirmDialog({ title: `「${p.name}」とお別れしますか？`, message: `Lv.${petLevel(p.exp)} まで育てた「${esc(p.name)}」がいなくなります。<b>元に戻せません。</b><br>使ったコインも戻りません。`, ok: "お別れする", danger: true })) return;
+        await deleteDoc(petRef(p.id));
+        petSel = null;
+        if (state.me === me) toast(`「${p.name}」とお別れしました`);
       } catch (e) {
         console.error(e);
-        if (state.me === me) toast(["Chatterコインが足りません", "これ以上コインをあげられません", "ペットがいません"].includes(e.message) ? e.message : "コインをあげられませんでした", "error");
+        if (state.me === me) toast("お別れできませんでした", "error");
       } finally {
         petBusy = false;
-        // 確認の画面に置きかわっていれば閉じているので、お世話の画面を開き直す（ほかの画面を開いていたら何もしない）
-        if (state.me === me && ($("#pet-body") || (asked && $("#modal-root").hidden))) openPet();
+        if (state.me === me && $("#modal-root").hidden) openPet();
       }
     }
 
-    // ランキング（使ったコインが多い順）
+    // ランキング（使ったコインが多い順。逃げだしたペットは出さない）
     async function openPetRanking() {
       const body = $("#pet-body");
       if (!body) return;
       body.innerHTML = `<p class="py-10 text-center text-sm text-slate-400">読み込み中…</p>`;
       let html;
       try {
-        const snap = await getDocs(query(collection(db, "pets"), orderBy("exp", "desc"), limit(30)));
+        const snap = await getDocs(query(collection(db, "pets"), orderBy("exp", "desc"), limit(40)));
         const userOf = (id) => (id === state.me.id ? state.me : state.users.get(id));
-        const list = snap.docs.map((d) => ({ id: d.id, p: d.data(), u: userOf(d.id) })).filter((x) => x.u && !x.u.deleted).slice(0, 20);
+        const list = snap.docs.map((d) => { const id = d.id.split(".")[0]; return { id, p: petNow(d.data()), u: userOf(id) }; }).filter((x) => x.u && !x.u.deleted && !x.p.gone).slice(0, 20);
         html = `<h3 class="text-sm font-bold text-slate-800 mb-2">育成ランキング</h3><ol class="space-y-1">${list.map(({ id, p, u }, i) => {
           const lv = petLevel(p.exp);
           return `<li class="flex items-center gap-3 rounded-xl px-2 py-1.5 ${id === state.me.id ? "bg-indigo-50" : ""}"><span class="w-6 text-center text-sm font-bold text-slate-500 tabular-nums">${i + 1}</span>${petArt(p, "w-12 h-12 shrink-0 pt-still")}<div class="min-w-0 flex-1"><div class="text-sm font-semibold text-slate-800 truncate">${esc(p.name)}</div><div class="text-xs text-slate-500 truncate">${nameSpan(id, u.name || id)}</div></div><div class="text-xs font-bold text-amber-700 shrink-0">Lv.${lv}</div></li>`;
@@ -34473,9 +34928,9 @@ draw();
           <button type="button" data-action="copy" data-copy="${esc(id)}" data-label="ユーザーIDをコピーしました" class="btn-secondary w-full ${canTalk ? "mt-3" : "mt-6"}">${icon("copy", "w-5 h-5")}ユーザーIDをコピー</button>
           ${room && canDeleteRoom(room) ? `<button type="button" data-action="delete-room" class="btn-danger-ghost w-full mt-3">${icon("trash", "w-5 h-5")}トークを削除</button>` : ""}
         </div>`, () => { profileViewId = null; });
-      if (!u.deleted) fetchPet(id).then((p) => {
-        const el = $("#profile-pet");
-        if (p && profileViewId === id && el) el.innerHTML = petCard(p, false);
+      if (!u.deleted) fetchPets(id).then((list) => {
+        const el = $("#profile-pet"), pets = list.filter((p) => !p.gone);
+        if (pets.length && profileViewId === id && el) el.innerHTML = petCard(pets, false);
       }).catch((e) => console.warn(e));
       // 実績の数（実績はログイン中のだれでも読める）
       getDocs(collection(db, "users", id, "achievements")).then((snap) => {
@@ -35910,7 +36365,13 @@ draw();
       "open-shop": (el) => openShop(el.dataset.kind),
       "open-pet": () => openPet(),
       "feed-pet": (el) => feedPet(Number(el.dataset.amount)),
-      "edit-pet": async () => { const p = await fetchPet(state.me.id).catch((e) => { console.warn(e); return null; }); if (p) renderPetForm(p); },
+      "pick-pet": (el) => { const p = petOf(el.dataset.id); if (p && !petBusy) renderPet(petNow(p)); },
+      "adopt-pet": () => renderPetForm(null),
+      "edit-pet": () => { const p = petOf(petSel); if (p) renderPetForm(p); },
+      "pet-food": (el) => feedMeal(el.dataset.food),
+      "pet-stock": () => renderPetStock(petOf(petSel)),
+      "pet-back": () => bringPetBack(),
+      "release-pet": () => releasePet(),
       "pet-ranking": () => openPetRanking(),
       "shop-kind": (el) => { if (SHOP_KIND_BY_ID[el.dataset.kind]) { shopKind = el.dataset.kind; renderSidebar(); } },
       "shop-buy": (el) => buyShopItem(el.dataset.id),
@@ -36130,6 +36591,7 @@ draw();
       "form-bio": (fd) => updateBio(fd.get("bio")),
       "form-pet": (fd) => savePet(fd),
       "form-pet-feed": (fd) => feedPet(Number(fd.get("amount"))),
+      "form-pet-stock": (fd) => buyPetStock(fd),
       "form-create-group": (fd) => createGroup(fd.get("name"), fd.getAll("members")),
       "form-board-create": (fd) => createBoard(fd.get("title"), fd.get("text"), fd.get("name")),
       "form-ww-create": (fd) => wwCreate(fd),
