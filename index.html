@@ -529,6 +529,17 @@
     #letters-root .lt-todo { background: rgb(255 255 255 / .14); color: rgb(255 255 255 / .55); }
     @keyframes lt-glow { 50% { box-shadow: 0 0 0 5px rgb(253 224 71 / .4); transform: translateY(-3px); } }
 
+    /* ---- ペット（petSprite のドット絵と、お世話の画面の部屋） ---- */
+    .pt { display: block; background-repeat: no-repeat; background-size: 200% 100%; animation: pt-idle 1s steps(1) infinite; }
+    .pt-still { background-size: 100% 100%; animation: none; }
+    .pt-icon { display: inline-block; vertical-align: middle; image-rendering: pixelated; margin-right: .25rem; }
+    @keyframes pt-idle { 0% { background-position: 0 0; } 50% { background-position: 100% 0; } }
+    .pts { position: relative; height: 248px; border-radius: .75rem; overflow: hidden; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    .pts canvas { display: block; max-width: none; image-rendering: pixelated; }
+    .pts-say { position: absolute; top: 14px; left: 50%; max-width: 85%; transform: translateX(-50%); padding: 4px 10px; background: #fffdf2; color: #2b2333; font: 16px/1.4 'DotGothic16', 'Hiragino Sans', 'Yu Gothic UI', Meiryo, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 -4px #2b2333, 0 4px #2b2333, -4px 0 #2b2333, 4px 0 #2b2333; animation: pts-say .16s steps(2); }
+    .pts-say::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 8px; height: 8px; margin-left: -4px; background: #fffdf2; box-shadow: 0 4px #2b2333, -4px 0 #2b2333, 4px 0 #2b2333; }
+    @keyframes pts-say { from { transform: translate(-50%, 8px); } }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
     }
@@ -31490,61 +31501,842 @@ draw();
     const petRef = (id) => doc(db, "pets", id);
     const petCoins = (n) => `🪙 ${n.toLocaleString()}`;
 
-    // ペットの絵（SVG）。stage：PET_STAGES の番号 / mood：happy・hungry・weak
-    function petSvg(kind, hue, stage, mood = "happy", cls = "w-32 h-32") {
-      const h = Number(hue) || 0;
-      const sat = mood === "weak" ? 22 : 75;
-      const body = `hsl(${h} ${sat}% 70%)`, dark = `hsl(${h} ${sat * 0.6}% 42%)`, light = `hsl(${h} ${sat}% 92%)`;
-      const line = `stroke="${dark}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
-      const wrap = (inner) => `<svg viewBox="0 0 160 160" class="${cls}" aria-hidden="true">${inner}</svg>`;
-      const shadow = `<ellipse cx="80" cy="146" rx="42" ry="7" fill="rgba(15,23,42,.14)"/>`;
-      if (stage === 0) {
-        return wrap(`${shadow}<path d="M80 30C108 30 124 74 124 100a44 44 0 0 1-88 0C36 74 52 30 80 30Z" fill="${light}" ${line}/>
-          <circle cx="62" cy="76" r="9" fill="${body}"/><circle cx="98" cy="66" r="7" fill="${body}"/><circle cx="104" cy="104" r="11" fill="${body}"/><circle cx="66" cy="116" r="8" fill="${body}"/>
-          ${mood === "happy" ? `<path d="M44 92l10-7 8 9 10-9 8 8" fill="none" ${line}/>` : ""}`);
+    // ---- ペットの絵（ドット絵） ----
+    // 絵はファイルではなく、だ円・多角形・線の部品を低い解像度で重ねて描く（petPad）。影と輪郭は自動でつく。
+    // 姿は段階で変わる：0 たまご / 1 ベビー / 2 こども / 3 おとな / 4 ベテラン / 5 王さま / 6 伝説 / 7 神さま（6 の色ちがい） / 8 宇宙（6 の色ちがい）
+    const PET_W = 56, PET_H = 45; // 1枚の絵の大きさ（ドット）。絵を描くときの x は -4〜51、y は 0〜44（44 が足もと）
+    // 形：点 (x, y) がその中にあるかを返す関数。box は形を囲む範囲 [左, 上, 右, 下]
+    const PIX = (() => {
+      const boxed = (fn, ...box) => Object.assign(fn, { box });
+      const E = (cx, cy, rx, ry = rx) => boxed((x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1, cx - rx, cy - ry, cx + rx, cy + ry);
+      const P = (...v) => {
+        const xs = v.filter((_, i) => i % 2 === 0), ys = v.filter((_, i) => i % 2);
+        return boxed((x, y) => {
+          let hit = false;
+          for (let i = 0, j = v.length - 2; i < v.length; j = i, i += 2) {
+            if ((v[i + 1] > y) !== (v[j + 1] > y) && x < ((v[j] - v[i]) * (y - v[i + 1])) / (v[j + 1] - v[i + 1]) + v[i]) hit = !hit;
+          }
+          return hit;
+        }, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+      };
+      // 太さが r0 から r1 に変わる、なめらかな線
+      const L = (r0, r1, ...v) => {
+        const p = [];
+        for (let i = 0; i < v.length; i += 2) p.push([v[i], v[i + 1]]);
+        const at = (i) => p[Math.max(0, Math.min(p.length - 1, i))], dots = [];
+        for (let i = 0; i < p.length - 1; i++) {
+          for (let s = 0; s <= 12; s++) {
+            const t = s / 12, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+            const f = (k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3);
+            dots.push([f(0), f(1), r0 + (r1 - r0) * ((i + t) / (p.length - 1))]);
+          }
+        }
+        const of = (k, sign) => dots.map((d) => d[k] + sign * d[2]);
+        return boxed((x, y) => dots.some(([a, b, r]) => (x - a) ** 2 + (y - b) ** 2 <= r * r), Math.min(...of(0, -1)), Math.min(...of(1, -1)), Math.max(...of(0, 1)), Math.max(...of(1, 1)));
+      };
+      return { E, P, L };
+    })();
+
+    // 絵を描く道具。色は「材料の1文字＋明るさ（0 明るい・1 ふつう・2 影・3 輪郭）」。材料の色は petPalette
+    function petPad() {
+      const N = PET_W, X = 4, g = new Array(N * PET_H).fill(""), eyes = [], mouths = [];
+      let ox = 0, oy = 0; // このあと描くものをずらす量
+      const inside = (x, y) => x >= -X && y >= 0 && x < N - X && y < PET_H;
+      const idx = (x, y) => y * N + x + X;
+      const get = (x, y) => (inside(x, y) ? g[idx(x, y)] : "");
+      const set = (x, y, v) => { if (inside(x, y)) g[idx(x, y)] = v; };
+      const cells = (shapes) => {
+        const m = new Set();
+        for (const f of shapes) {
+          const [x0, y0, x1, y1] = f.box;
+          for (let y = Math.max(0, Math.floor(y0) + oy); y <= Math.min(PET_H - 1, Math.ceil(y1) + oy); y++) {
+            for (let x = Math.max(-X, Math.floor(x0) + ox); x <= Math.min(N - X - 1, Math.ceil(x1) + ox); x++) if (f(x - ox, y - oy)) m.add(idx(x, y));
+          }
+        }
+        return m;
+      };
+      // 部品：塗り＋影＋輪郭。同じ材料に重なるところの輪郭は影の色にする
+      function part(mat, shapes, { sh = 2, line = true } = {}) {
+        const m = cells(shapes), has = (x, y) => inside(x, y) && m.has(idx(x, y));
+        // 1ドットだけ飛び出したところを取る
+        for (const i of [...m]) { const x = i % N - X, y = (i / N) | 0; if (m.size > 12 && has(x - 1, y) + has(x + 1, y) + has(x, y - 1) + has(x, y + 1) < 2) m.delete(i); }
+        if (!m.size) return;
+        let x0 = N, x1 = -X, y0 = N, y1 = 0;
+        for (const i of m) { const x = i % N - X, y = (i / N) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = Math.max(1, (x1 - x0) / 2), h = Math.max(1, (y1 - y0) / 2);
+        if (line) for (const i of m) {
+          const x = i % N - X, y = (i / N) | 0;
+          for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+            if (!inside(a, b) || has(a, b)) continue;
+            const old = get(a, b);
+            set(a, b, old && old[0] === mat && old[1] !== "3" ? `${mat}2` : `${mat}3`);
+          }
+        }
+        for (const i of m) {
+          const x = i % N - X, y = (i / N) | 0, u = (x - cx) / w + ((y - cy) / h) * 1.3;
+          const dark = sh && u > 0.25 && (!has(x + 1, y + sh) || !has(x + sh, y + 1));
+          const lite = sh && u < -0.75 && (!has(x - 2, y - 1) || !has(x - 1, y - 2)) && m.size > 30;
+          g[i] = `${mat}${dark ? 2 : lite ? 0 : 1}`;
+        }
       }
-      const ears = {
-        cat: `<path d="M44 66 40 30 70 48Z M116 66l4-36-30 18Z" fill="${body}" ${line}/><path d="M50 56l-3-14 12 7Z M110 56l3-14-12 7Z" fill="${light}"/>`,
-        dog: `<path d="M52 50C30 44 24 72 34 92c10 2 18-12 20-28Z M108 50c22-6 28 22 18 42-10 2-18-12-20-28Z" fill="${dark}" ${line}/>`,
-        rabbit: `<path d="M62 54C46 40 46 6 58 6s18 26 16 44Z M98 54c16-14 16-48 4-48S84 32 86 50Z" fill="${body}" ${line}/><path d="M62 42c-5-10-5-26-2-26s7 14 6 26Z M98 42c5-10 5-26 2-26s-7 14-6 26Z" fill="${light}"/>`,
-        bear: `<circle cx="50" cy="48" r="16" fill="${body}" ${line}/><circle cx="110" cy="48" r="16" fill="${body}" ${line}/><circle cx="50" cy="48" r="7" fill="${light}"/><circle cx="110" cy="48" r="7" fill="${light}"/>`,
-        slime: "",
-        dragon: `<path d="M56 50 46 22 72 42Z M104 50l10-28-26 20Z" fill="${light}" ${line}/><path d="M74 42l6-16 6 16Z" fill="${dark}"/><path d="M118 118c24 4 28-14 20-24l12-2" fill="none" ${line}/>`,
-        dino: `<path d="M104 132C130 138 146 124 154 100c-16 8-30 4-44 4Z" fill="${body}" ${line}/><path d="M40 58 34 34l24 9Z M58 45l2-25 20 18Z M80 38l20-18 2 25Z M102 43l24-9-6 24Z" fill="hsl(${(h + 180) % 360} ${sat}% 65%)" ${line}/>`,
-      }[kind] || "";
-      const wings = stage >= 6 || kind === "dragon"
-        ? `<path d="M42 100C14 70 6 92 10 116c12-6 20 2 34 2Z M118 100c28-30 36-8 32 16-12-6-20 2-34 2Z" fill="${stage >= 6 ? "#fffbeb" : light}" ${line}/>` : "";
-      const torso = kind === "slime"
-        ? `<path d="M80 40c10 14 50 34 50 74 0 22-18 30-50 30s-50-8-50-30c0-40 40-60 50-74Z" fill="${body}" ${line}/><path d="M52 92c4-12 10-18 16-22" fill="none" stroke="${light}" stroke-width="6" stroke-linecap="round"/>`
-        : `<ellipse cx="60" cy="142" rx="13" ry="8" fill="${body}" ${line}/><ellipse cx="100" cy="142" rx="13" ry="8" fill="${body}" ${line}/><ellipse cx="80" cy="118" rx="36" ry="27" fill="${body}" ${line}/><ellipse cx="80" cy="123" rx="22" ry="18" fill="${light}"/><ellipse cx="80" cy="78" rx="46" ry="38" fill="${body}" ${line}/>`;
-      const y = kind === "slime" ? 18 : 0; // スライムは顔が低い
-      const eye = mood === "happy" ? `<circle cx="62" cy="76" r="6" fill="#1e293b"/><circle cx="98" cy="76" r="6" fill="#1e293b"/><circle cx="64" cy="74" r="2" fill="#fff"/><circle cx="100" cy="74" r="2" fill="#fff"/>`
-        : mood === "hungry" ? `<circle cx="62" cy="77" r="4" fill="#1e293b"/><circle cx="98" cy="77" r="4" fill="#1e293b"/><path d="M54 69l12-3M106 69l-12-3" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round"/>`
-          : `<path d="M55 78h13M92 78h13" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`;
-      const mouth = mood === "happy" ? `<path d="M72 89q4 5 8 0q4 5 8 0" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`
-        : mood === "hungry" ? `<ellipse cx="80" cy="93" rx="5" ry="4" fill="#1e293b"/><path d="M86 95c5 6 3 10 0 10s-4-4 0-10Z" fill="#7dd3fc"/>`
-          : `<path d="M72 96q8-8 16 0" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`;
-      const cheeks = mood === "happy" ? `<circle cx="50" cy="88" r="6" fill="#fb7185" opacity=".5"/><circle cx="110" cy="88" r="6" fill="#fb7185" opacity=".5"/>` : "";
-      const whisk = kind === "cat" ? `<path d="M28 82l16 3M28 94l16-2M132 82l-16 3M132 94l-16-2" stroke="${dark}" stroke-width="2" stroke-linecap="round"/>`
-        : kind === "dino" ? `<path d="M66 92l4 8 4-8Z M86 92l4 8 4-8Z" fill="#fff" stroke="${dark}" stroke-width="1.5" stroke-linejoin="round"/><circle cx="75" cy="83" r="1.8" fill="${dark}"/><circle cx="85" cy="83" r="1.8" fill="${dark}"/><path d="M50 118c6-2 10 1 11 6M110 118c-6-2-10 1-11 6" fill="none" ${line}/>` : "";
-      const face = `<g transform="translate(0 ${y})">${eye}${cheeks}${mouth}</g>${whisk}`;
-      const scarf = stage >= 3 ? `<path d="M50 108q30 14 60 0l2 9q-32 14-64 0Z M98 115l14 18-14 2Z" fill="${stage >= 4 ? "#6366f1" : "#f43f5e"}"/>` : "";
-      const crownY = kind === "slime" ? 24 : 14;
-      const crown = stage >= 5 ? `<path transform="translate(0 ${crownY})" d="M60 30 56 6l14 10L80 0l10 16L104 6l-4 24Z" fill="#fbbf24" stroke="#b45309" stroke-width="2.5" stroke-linejoin="round"/>` : "";
-      const halo = stage >= 7 ? `<ellipse cx="80" cy="9" rx="26" ry="6" fill="none" stroke="#fde047" stroke-width="4"/>` : "";
-      const star = (x, sy, s) => `<path transform="translate(${x} ${sy}) scale(${s})" d="M0-10 2.5-2.5 10 0 2.5 2.5 0 10-2.5 2.5-10 0-2.5-2.5Z" fill="#facc15"/>`;
-      const aura = stage >= 8 ? `<circle cx="80" cy="84" r="76" fill="#1e1b4b"/><circle cx="80" cy="84" r="76" fill="none" stroke="#a78bfa" stroke-width="3"/>${[[24, 60], [136, 50], [40, 130], [128, 126], [112, 22], [46, 24]].map(([x, sy]) => `<circle cx="${x}" cy="${sy}" r="2" fill="#fff"/>`).join("")}`
-        : stage >= 6 ? `<circle cx="80" cy="84" r="74" fill="#fde68a" opacity=".45"/>` : "";
-      const stars = stage >= 6 ? star(20, 44, 1) + star(140, 38, 0.8) + star(146, 128, 0.7) + star(14, 134, 0.8) : "";
-      const k = [0, 0.7, 0.85][stage] ?? 1; // 小さいうちは小さく描く
-      return wrap(`${aura}<g transform="translate(${80 - 80 * k} ${146 - 146 * k}) scale(${k})">${shadow}${wings}${ears}${torso}${scarf}${face}${crown}${halo}</g>${stars}`);
+      // もようを塗る：すでに塗ってある from の材料のところだけ、明るさはそのままで材料を変える
+      function paint(mat, shapes, from = "a") {
+        for (const i of cells(shapes)) if (g[i] && from.includes(g[i][0]) && g[i][1] !== "3") g[i] = mat + g[i][1];
+      }
+      const px = (c, ...v) => { for (let i = 0; i < v.length; i += 2) set(Math.round(v[i]) + ox, Math.round(v[i + 1]) + oy, c); };
+      const line = (c, x0, y0, x1, y1) => { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1; for (let i = 0; i <= n; i++) px(c, x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n); };
+      const cut = (shapes) => { for (const i of cells(shapes)) g[i] = ""; };
+      const eye = (x, y, type = "m") => eyes.push([Math.round(x) + ox, Math.round(y) + oy, type]);
+      const mouth = (x, y, big = 0) => mouths.push([Math.round(x) + ox, Math.round(y) + oy, big]);
+      const move = (x, y) => { ox = x; oy = y; };
+      // 表情（open / blink / joy / weak / eat）を最後に描き足す
+      function face(look) {
+        move(0, 0);
+        for (const [x, y, type] of eyes) {
+          const wide = type === "d" ? 1 : type === "m" ? 2 : 3;
+          const top = type === "c" ? 1 : 0;
+          if (type === "z" || look === "blink") { const n = Math.max(2, wide); for (let i = 0; i < n; i++) px("e1", x + i, y + 1); }
+          else if (look === "joy" || (look === "eat" && type !== "c")) px("e1", x - (wide < 3 ? 1 : 0), y + 1, x + (wide < 3 ? 0 : 1), y, x + (wide < 3 ? 1 : 2), y + 1, ...(wide === 2 ? [x + 2, y + 2, x - 1, y + 2] : []));
+          else if (look === "weak") { for (let i = 0; i < Math.max(2, wide); i++) px("e1", x + i, y + 1 + (i % 2)); }
+          else if (type === "d") px("e1", x, y, x, y + 1);
+          else if (type === "m") { px("e1", x, y, x + 1, y, x, y + 1, x + 1, y + 1, x, y + 2, x + 1, y + 2); px("o1", x, y); }
+          else if (type === "l") { for (let j = 0; j < 4; j++) px("e1", x, y + j, x + 1, y + j, x + 2, y + j); px("o1", x, y, x, y + 1); px("e0", x + 1, y + 3); }
+          else if (type === "h") { px("e1", x, y, x + 1, y, x + 2, y, x + 1, y + 1); px("o1", x, y + 1, x + 2, y + 1); }
+          else if (type === "c") { px("e1", x, y + top, x + 1, y + top, x + 2, y, x + 3, y - 1, x + 1, y + 2); px("i1", x, y + 2); px("o1", x + 2, y + 1); }
+        }
+        if (look === "eat") for (const [x, y, big] of mouths) { for (let j = 0; j < 2 + big; j++) for (let i = 0; i < 2 + big; i++) px(j ? "p2" : "e1", x + i, y + j); }
+      }
+      return { g, ...PIX, part, paint, px, line, cut, eye, mouth, move, face };
     }
-    const petArt = (p, cls) => petSvg(p.kind, p.hue, petStage(petLevel(p.exp)), petMood(p), cls);
+
+    // 種類ごとの絵。q：道具、n：育ち方（0 たまご・1 ベビー・2 こども・3 おとな・4 ベテラン・5 王さま・6 伝説から上）、
+    // t：息づかい（0/1）、w：歩いているコマか（0/1）。どれも左を向いている
+    const PET_ART = {
+      cat(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, cut, move } = q;
+        if (n === 0) { part("a", [P(15, 31, 16, 22, 23, 27), P(25, 27, 32, 22, 33, 31)]); paint("p", [P(17, 28, 17.5, 25, 21, 27), P(27, 27, 30.5, 25, 31, 28)]); return; }
+        if (n === 1) {
+          part("a", [L(1.6, 1.2, 30, 42, 35, 41, 36 + t, 36)]);
+          part("a", [E(25, 41, 6, 4)]); part("a", [E(21, 43.6, 2.2, 1.4)], { sh: 0 }); part("a", [E(27, 43.6, 2.2, 1.4)], { sh: 0 }); move(0, -3);
+          part("a", [E(24, 38.6, 8.4, 6), P(15, 38, 15.5, 27 + t, 23, 33), P(25, 33, 32.5, 27 + t, 33, 38)]);
+          paint("p", [P(17, 34, 17, 30 + t, 20.5, 33), P(27.5, 33, 31, 30 + t, 31, 34)]);
+          paint("w", [E(23, 44, 5.5, 3.5)]); paint("b", [P(22, 31, 23.5, 31, 23.5, 35, 22, 35), P(25.5, 31, 27, 31, 27, 35, 25.5, 35)]);
+          eye(18, 38, "m"); eye(27, 38, "m"); px("p2", 23, 40); px("k3", 22, 41, 23, 42, 24, 41); px("p1", 16, 41, 30, 41); mouth(23, 41);
+        } else if (n === 2) {
+          part("a", [L(1.8, 1.4, 32, 43, 38, 42, 39, 37, 37 + t, 33)]);
+          part("a", [E(27, 37.5, 6, 6.8), E(29, 40.6, 5.4, 3.6)]);
+          paint("w", [E(21.5, 36, 2.5, 5)]);
+          part("a", [L(1.6, 1.6, 23, 37, 22, 43)]); part("a", [E(26, 43.2, 2.6, 1.2)], { sh: 0 });
+          part("a", [E(20, 27 + t, 9, 7), P(11, 25 + t, 11, 14 + t, 19, 21 + t), P(21, 21 + t, 28, 14 + t, 29, 25 + t)]);
+          paint("p", [P(13, 21 + t, 12.6, 17 + t, 16.5, 20 + t), P(24, 20 + t, 27, 17 + t, 27, 21 + t)]);
+          paint("b", [P(18, 19, 19.2, 19, 19.2, 24 + t, 18, 24 + t), P(21, 19, 22.2, 19, 22.2, 24 + t, 21, 24 + t)]);
+          paint("w", [E(18.5, 31.5 + t, 5, 2.8)]);
+          eye(13, 26 + t, "m"); eye(23, 26 + t, "m"); px("p2", 18, 29 + t); px("k3", 17, 30 + t, 18, 31 + t, 19, 30 + t); mouth(18, 30 + t);
+        } else if (n <= 4) {
+          part("a", [L(2, 1.6, 33, 43, 40, 42, 43, 36, 40 + t, 29, 42 + t, 26)]);
+          part("a", [L(5, 7.5, 22, 24, 27, 37), E(30, 39.2, 6.4, 5)]);
+          paint("w", [L(3, 3, 18.5, 24, 20, 34)]);
+          part("b", [L(1.6, 1.6, 25, 34, 24.5, 43)], { sh: 0 });
+          part("a", [L(2.4, 1.8, 21, 31, 20, 43)]); part("a", [E(28.5, 43.2, 3.4, 1.3)], { sh: 0 });
+          paint("b", [P(29, 27, 34, 25, 34, 28, 31, 30), P(31, 32, 37, 31, 37, 33.5, 33, 35)]);
+          if (n === 4) { part("x", [L(1.8, 2, 16, 25, 20, 27.5, 26, 25.5)]); part("x", [P(15, 26, 22, 27, 17, 34)]); }
+          part("a", [E(18.5, 17 + t, 8.6, 6.8), P(10, 16 + t, 10.5, 5 + t, 17.5, 11 + t), P(20, 11 + t, 26, 5 + t, 27, 16 + t)]);
+          paint("p", [P(12, 12 + t, 11.8, 8 + t, 15.5, 11 + t), P(22.5, 11 + t, 25, 8 + t, 25.4, 12 + t)]);
+          paint("b", [P(16, 9, 17.2, 9, 17.2, 14 + t, 16, 14 + t), P(19.5, 9, 20.7, 9, 20.7, 14 + t, 19.5, 14 + t), P(24, 18 + t, 28, 17 + t, 28, 19 + t), P(24, 21 + t, 28, 20 + t, 28, 22 + t)]);
+          paint("w", [E(17, 21 + t, 4.6, 2.8)]);
+          eye(12, 16 + t, n === 4 ? "h" : "m"); eye(21, 16 + t, n === 4 ? "h" : "m"); px("p2", 16, 19 + t, 17, 19 + t); px("k3", 15, 20 + t, 16, 21 + t, 17, 21 + t, 18, 20 + t); mouth(16, 21 + t);
+          if (n === 4) { cut([P(24, 4, 29, 4, 29, 9, 26, 11 + t)]); px("a3", 24, 8 + t, 25, 10 + t, 24, 9 + t); px("r1", 23, 13 + t, 22, 14 + t, 23, 19 + t, 24, 20 + t); }
+        } else if (n === 5) { // ざぶとんに座った、まるまる太ったネコ
+          part("x", [E(25, 43, 20, 2.4)]); px("g1", 4, 43, 46, 43);
+          part("a", [L(3.6, 3, 38, 40, 44, 35, 43, 27, 40 + t, 24)]);
+          paint("b", [E(43, 25, 5, 3.4)]);
+          part("a", [E(27, 32 + t * 0.6, 15.5, 11 - t * 0.6)]);
+          paint("b", [P(33, 20, 37, 22, 34, 29), P(38, 24, 42, 28, 37, 32), P(40, 33, 43, 36, 38, 37)]);
+          paint("w", [E(18, 34, 8, 6.5)]);
+          part("a", [E(13, 41.5, 4, 2)]); part("a", [E(23, 41.8, 4, 2)]); px("a3", 12, 42, 14, 42, 22, 42, 24, 42);
+          part("a", [E(17, 20 + t, 11, 8.6), P(7, 17 + t, 7, 6 + t, 16, 12 + t), P(19, 12 + t, 27, 6 + t, 27.5, 17 + t), P(7, 20 + t, 3, 23 + t, 6, 24 + t, 4, 27 + t, 10, 27 + t), P(27, 20 + t, 31, 23 + t, 28, 24 + t, 30, 27 + t, 24, 27 + t)]);
+          paint("p", [P(9, 13 + t, 8.6, 9 + t, 13, 12 + t), P(22, 12 + t, 25.6, 9 + t, 25.4, 13 + t)]);
+          paint("b", [P(14, 10, 15.2, 10, 15.2, 16 + t, 14, 16 + t), P(17, 10, 18.2, 10, 18.2, 16 + t, 17, 16 + t), P(20, 10, 21.2, 10, 21.2, 16 + t, 20, 16 + t)]);
+          paint("w", [E(16, 24.5 + t, 6.5, 4)]);
+          eye(9, 19 + t, "h"); eye(21, 19 + t, "h"); px("p2", 15, 22 + t, 16, 22 + t, 17, 22 + t); px("k3", 16, 23 + t, 14, 25 + t, 15, 24 + t, 17, 24 + t, 18, 25 + t); mouth(15, 24 + t);
+        } else { // 猫又
+          part("a", [L(2.6, 1.6, 38, 27, 45, 22, 40 + t, 13, 45, 7)]); part("a", [L(2.6, 1.6, 36, 25, 37, 18, 31 - t, 12, 35, 5)]);
+          paint("y", [E(45, 6, 4, 5), E(35, 4, 4, 5)]);
+          part("b", [L(2.4, 1.8, 18, 29, 17 - w * 3, 36, 15 - w * 3, 43)]); part("b", [L(3, 1.8, 36, 30, 37 + w * 2, 37, 35 + w * 3, 43)]);
+          part("a", [L(7, 6.4, 18, 26 + t, 27, 27, 36, 27), L(5, 6, 13, 22 + t, 18, 25)]);
+          paint("b", [P(21, 18, 25, 18, 23.5, 27), P(27, 19, 31, 19, 29.5, 28), P(33, 19, 37, 19, 35.5, 28), P(39, 22, 44, 24, 39, 29)]);
+          paint("w", [E(19, 33, 6, 2.6), E(28, 34, 6, 1.6)]);
+          part("a", [L(2.8, 2, 21, 30, 21 + w * 3, 37, 19 + w * 4, 43)]); part("a", [L(4, 2, 38, 30, 41 - w * 2, 37, 39 - w * 4, 43)]);
+          part("r", [L(1.6, 1.6, 14, 28 + t, 19, 25, 21, 20)]); part("g", [E(15, 30 + t, 2, 2)]); px("g3", 15, 31 + t);
+          part("a", [E(12, 19 + t, 8, 6.4), P(5, 16 + t, 3, 7 + t, 11, 13 + t), P(13, 13 + t, 19, 7 + t, 20, 17 + t), P(19, 19 + t, 23, 23 + t, 16, 25 + t)]);
+          paint("p", [P(6, 13 + t, 5, 10 + t, 9, 13 + t), P(15, 13 + t, 18, 10 + t, 18, 13 + t)]); paint("b", [P(10, 12, 13, 12, 11.5, 16 + t)]);
+          paint("w", [E(9, 23 + t, 4.5, 2.8)]);
+          eye(5, 18 + t, "c"); eye(13, 18 + t, "c"); px("p2", 8, 21 + t, 9, 21 + t); px("k3", 7, 23 + t, 8, 22 + t, 9, 23 + t, 10, 23 + t, 11, 22 + t); px("o1", 10, 24 + t); mouth(8, 23 + t);
+        }
+      },
+      dog(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, move } = q;
+        const brows = (a, b, y) => px("w0", a, y, a + 1, y, b, y, b + 1, y);
+        if (n === 0) { part("a", [P(15, 31, 17, 23, 23, 28), P(25, 28, 31, 23, 33, 31)]); paint("b", [P(28, 26, 33, 23, 35, 31, 31, 29)]); return; }
+        if (n === 1) {
+          part("a", [L(1.8, 1.4, 31, 41, 35, 39 - t, 35, 36 - t)]);
+          part("a", [E(25, 41, 6, 4)]); part("w", [E(21, 43.6, 2.2, 1.4)], { sh: 0 }); part("w", [E(28, 43.6, 2.2, 1.4)], { sh: 0 }); move(0, -3);
+          part("a", [E(24, 38.4, 8.6, 6.2)]); paint("w", [E(22.5, 42.5, 6, 4)]);
+          part("b", [L(2.4, 2, 17, 33, 14, 37, 15, 41 + t)]); part("b", [L(2.4, 2, 31, 33, 34, 37, 33, 41 + t)]);
+          eye(18, 37); eye(27, 37); brows(18, 27, 34); px("k3", 22, 39, 23, 39, 24, 39, 23, 40, 22, 42, 24, 42, 23, 41); px("p1", 23, 42, 23, 43); mouth(22, 41);
+        } else if (n === 2) {
+          part("a", [E(36.5, 32 - t, 4.2, 4.2)]); paint("w", [E(36.6, 32.6 - t, 1.6, 1.8)]);
+          part("b", [L(1.7, 1.6, 24, 39, 23 + w * 2, 43)]); part("b", [L(1.7, 1.6, 32, 39, 33 - w * 2, 43)]);
+          part("a", [L(5.4, 5.2, 23, 36, 31, 37)]); paint("w", [E(26, 42, 6, 2.6)]);
+          part("a", [L(1.9, 1.7, 21, 39, 20 - w * 2, 43)]); part("a", [L(2, 1.7, 34, 39, 35 + w * 2, 43)]);
+          part("a", [E(18.5, 27 + t, 8.8, 7.4), P(10, 25 + t, 10.5, 15 + t, 17, 20 + t), P(20, 20 + t, 26, 15 + t, 27, 25 + t)]);
+          paint("p", [P(12, 21 + t, 11.8, 18 + t, 15, 20 + t), P(22.5, 20 + t, 25, 18 + t, 25, 21 + t)]);
+          paint("w", [E(16.5, 31.5 + t, 5.6, 3.8), E(11, 30 + t, 2.4, 2.4), E(24, 30 + t, 2.4, 2.4)]);
+          eye(13, 25 + t); eye(21, 25 + t); brows(12, 22, 22 + t); px("k3", 16, 28 + t, 17, 28 + t, 18, 28 + t, 17, 29 + t, 17, 30 + t, 15, 30 + t, 16, 31 + t, 18, 31 + t, 19, 30 + t); mouth(16, 31 + t);
+        } else if (n <= 4) {
+          part("a", [E(39, 23 - t, 5.2, 5)]); paint("w", [E(39, 24 - t, 2, 2.2)]);
+          part("b", [L(2.2, 1.7, 22, 35, 21 + w * 3, 43)]); part("b", [L(2.6, 1.7, 35, 35, 36 - w * 3, 43)]);
+          part("a", [L(7, 6, 21, 29, 29, 30, 35, 30)]); paint("w", [E(26, 38, 9, 4), L(2.4, 2.4, 16, 27, 17, 34)]);
+          part("a", [L(2.4, 1.8, 19, 34, 18 - w * 3, 43)]); part("a", [L(3.4, 1.8, 37, 33, 39, 38, 38 + w * 3, 43)]);
+          paint("w", [E(18 - w * 3, 43, 3, 3), E(38 + w * 3, 43, 3, 3)]);
+          if (n === 4) { // 唐草もようの風呂敷
+            part("t", [E(29, 18, 7, 5.4)]); part("t", [P(26, 13, 23, 9, 28, 11, 29, 12, 34, 9, 32, 13)]); px("t0", 25, 17, 26, 16, 27, 17, 26, 18, 31, 18, 32, 17, 33, 18, 32, 19, 28, 20, 29, 21);
+            part("t", [L(1, 1, 24, 20, 20, 26, 21, 34)], { sh: 0 });
+          }
+          part("a", [E(16, 19 + t, 8.8, 7.4), P(7.5, 17 + t, 8, 6 + t, 15, 12 + t), P(18, 12 + t, 24, 6 + t, 25, 17 + t)]);
+          paint("p", [P(9.5, 12 + t, 9.5, 9 + t, 13, 12 + t), P(20.5, 12 + t, 23, 9 + t, 23, 13 + t)]);
+          paint("w", [E(13, 23.5 + t, 5.4, 4), E(8, 22 + t, 2.4, 2.6), E(22, 22.5 + t, 2.6, 2.8)]);
+          eye(9, 17 + t, n === 4 ? "h" : "m"); eye(18, 17 + t, n === 4 ? "h" : "m"); brows(9, 18, 14 + t); px("k3", 12, 20 + t, 13, 20 + t, 14, 20 + t, 13, 21 + t, 13, 22 + t, 11, 22 + t, 12, 23 + t, 14, 23 + t, 15, 22 + t); mouth(12, 23 + t);
+          if (!t) px("p1", 13, 23, 13, 24, 13, 25);
+        } else if (n === 5) { // たるを下げた、毛むくじゃらの大きなイヌ
+          part("a", [L(3.4, 2.4, 37, 41, 43, 40, 45, 35 - t * 2)]); paint("w", [E(45, 35 - t * 2, 3, 3)]);
+          part("a", [L(10, 11, 22, 27, 29, 34), E(31, 38.5, 10, 6)]);
+          paint("w", [E(17, 31, 6, 9)]); paint("b", [E(34, 29, 6, 5)]);
+          part("w", [L(2.8, 2.6, 25, 34, 25, 43)]); part("w", [L(3, 2.8, 17, 33, 16, 43)]); part("w", [E(33, 43, 4, 1.8)]);
+          px("w3", 15, 43, 17, 43, 24, 43, 26, 43);
+          part("a", [E(17, 15 + t, 11, 9)]); paint("w", [P(15, 4, 19, 4, 19, 16 + t, 15, 16 + t), E(16, 21 + t, 7.4, 5.4)]);
+          part("b", [L(3.2, 3.6, 8, 9 + t, 4.6, 14 + t, 5, 21 + t)]); part("b", [L(3.2, 3.6, 26, 9 + t, 29.6, 14 + t, 29, 21 + t)]);
+          part("k", [E(16, 18 + t, 2.6, 1.6)], { sh: 0 }); px("o1", 15, 17 + t); px("k3", 16, 20 + t, 16, 21 + t, 12, 23 + t, 13, 22 + t, 14, 22 + t, 15, 22 + t, 17, 22 + t, 18, 22 + t, 19, 22 + t, 20, 23 + t);
+          eye(9, 13 + t, "h"); eye(21, 13 + t, "h"); mouth(15, 22 + t, 1);
+          part("r", [L(1.4, 1.4, 10, 26, 17, 28, 25, 26)]); part("s", [E(17, 31, 5, 3.6)]); px("g1", 14, 28, 14, 29, 14, 30, 14, 31, 14, 32, 14, 33, 14, 34, 20, 28, 20, 29, 20, 30, 20, 31, 20, 32, 20, 33, 20, 34); px("o1", 17, 30, 16, 31, 17, 31, 18, 31, 17, 32);
+        } else { // ケルベロス
+          const head = (x, y, type, open) => {
+            part("a", [E(x, y, 7.4, 6.2), P(x - 7, y - 1, x - 7, y - 11, x - 1, y - 6), P(x + 1, y - 6, x + 7, y - 11, x + 7, y - 1)]);
+            paint("p", [P(x - 5.5, y - 5, x - 5.6, y - 8.5, x - 2.5, y - 5), P(x + 3, y - 5, x + 5.6, y - 8.5, x + 5.6, y - 5)]);
+            paint("w", [E(x - 2, y + 4, 4.4, 3.2), E(x - 6, y + 3, 2, 2), E(x + 5, y + 3, 2, 2)]);
+            eye(x - 6, y - 2, type); eye(x + 2, y - 2, type);
+            px("k3", x - 3, y + 1, x - 2, y + 1, x - 1, y + 1, x - 2, y + 2);
+            if (open) { px("k3", x - 4, y + 3, x - 3, y + 3, x - 2, y + 3, x - 1, y + 3, x, y + 3); px("p1", x - 2, y + 4, x - 1, y + 4, x - 2, y + 5); px("o1", x - 3, y + 4); }
+            else px("k3", x - 4, y + 2, x - 3, y + 3, x - 1, y + 3, x, y + 2);
+            mouth(x - 3, y + 3);
+          };
+          part("a", [E(43, 22 - t, 4, 5)]); paint("w", [E(43, 24 - t, 1.6, 2.2)]);
+          part("b", [L(2.8, 2.2, 24, 36, 24 + w * 3, 43)]); part("b", [L(3, 2.2, 36, 36, 35 - w * 3, 43)]);
+          part("a", [L(8.6, 6.6, 22, 30, 30, 31, 38, 30)]); paint("w", [E(28, 39, 9, 4), E(15, 34, 4, 5)]);
+          part("a", [L(3.4, 2.4, 19, 35, 18 - w * 3, 43)]); part("a", [L(4.4, 2.2, 39, 33, 42, 38, 40 + w * 3, 43)]);
+          paint("w", [E(18 - w * 3, 44, 4, 3), E(40 + w * 3, 44, 4, 3)]);
+          head(29, 13 - t, "z", 0); head(8, 22 + t, "m", 1); head(19, 17, "c", 1);
+          part("n", [L(1.3, 1.3, 14, 25, 19, 27, 25, 25)], { sh: 0 }); px("g1", 15, 25, 17, 26, 19, 27, 21, 27, 23, 26);
+        }
+      },
+      rabbit(q, n, t) {
+        const { E, P, L, part, paint, px, eye, mouth } = q;
+        if (n === 0) { part("b", [L(2.2, 2, 27, 28, 29, 20, 29, 16)]); part("a", [L(2.4, 2, 21, 28, 19, 20, 19, 16)]); paint("p", [L(0.9, 0.9, 20, 26, 19, 17)]); return; }
+        if (n === 1) {
+          part("w", [E(33, 40.5, 2.6, 2.6)]);
+          part("a", [E(24.5, 39.4, 8.4, 5.2)]); paint("w", [E(24, 45, 7, 3)]);
+          part("a", [L(2, 1.8, 21, 35, 27, 32 + t, 33, 33 + t)]); paint("p", [L(0.7, 0.7, 24, 33 + t, 31, 33 + t)]);
+          eye(18, 37); px("p2", 16, 40); px("p1", 20, 41, 21, 41); mouth(16, 41);
+        } else if (n === 2) {
+          part("w", [E(36, 39, 3, 3)]);
+          part("a", [E(28, 37.6, 8, 6.6)]); part("a", [E(30, 43, 5, 1.6)], { sh: 0 });
+          part("b", [L(2, 1.8, 22, 25 + t, 27, 18 + t, 28, 12 + t)]);
+          part("a", [E(19.5, 30 + t, 7, 6)]); part("a", [L(2.3, 2, 19, 25 + t, 20, 18 + t, 19, 11 + t)]); paint("p", [L(0.8, 0.8, 19.5, 23 + t, 19.6, 13 + t)]);
+          paint("w", [E(15, 33 + t, 4, 2.6), E(23, 41, 4, 4)]);
+          part("a", [L(1.6, 1.6, 22, 38, 20, 43)]);
+          eye(16, 28 + t, "m"); px("p2", 12, 31 + t, 13, 31 + t); px("k3", 14, 33 + t, 15, 33 + t); px("p1", 19, 33 + t, 20, 33 + t); mouth(13, 33 + t);
+        } else if (n <= 4) {
+          part("w", [E(33, 37, 3.6, 3.6)]);
+          part("a", [E(20, 43, 4.4, 1.8)]); part("a", [E(29, 43, 4.4, 1.8)]);
+          part("a", [L(5.4, 7.6, 24, 27, 25, 36)]); paint("w", [E(23, 36, 4.4, 6)]);
+          part("a", [L(2.2, 2, 28, 16 + t, 31, 10 + t, 33, 7 + t, 37, 8 + t, 38, 12 + t)]); part("a", [L(2.5, 2.2, 21, 15 + t, 19, 8 + t, 20, 2.5 + t)]);
+          paint("p", [L(0.9, 0.9, 20.4, 12 + t, 19.8, 4 + t), L(0.7, 0.7, 34, 8 + t, 37, 10 + t)]);
+          if (n === 4) { // ニンジンの剣
+            part("c", [L(2.8, 0.7, 10, 24 - t, 9, 16 - t, 8, 6 - t)]); px("c2", 9, 13 - t, 11, 18 - t, 10, 18 - t, 9, 21 - t); part("t", [L(1.2, 0.8, 10, 29 - t, 8, 33 - t), L(1.2, 0.8, 11, 29 - t, 12, 34 - t)], { sh: 0 }); part("s", [P(6, 25.5 - t, 15, 25.5 - t, 15, 27.5 - t, 6, 27.5 - t)], { sh: 0 }); part("a", [L(2, 2, 20, 29, 15, 30, 11, 28 - t)]);
+          } else part("a", [L(1.8, 1.6, 20, 28, 18, 32, 19, 34)]);
+          part("a", [L(1.8, 1.6, 28, 28, 29, 32, 27, 34)]);
+          part("a", [E(23.5, 20 + t, 8.6, 7)]);
+          paint("w", [E(21, 24 + t, 4.6, 3.2)]);
+          eye(17, 18 + t, n === 4 ? "c" : "m"); eye(25, 18 + t, n === 4 ? "c" : "m"); px("p2", 21, 21 + t, 22, 21 + t); px("k3", 21, 22 + t, 20, 23 + t, 22, 23 + t); px("o1", 21, 24 + t, 21, 25 + t); px("p1", 16, 23 + t, 28, 23 + t); mouth(21, 23 + t);
+          if (n === 4) part("x", [L(1.3, 1.3, 15, 14 + t, 23, 13 + t, 32, 15 + t)], { sh: 0 });
+        } else if (n === 5) { // 子ウサギに囲まれた大きなウサギ
+          const baby = (x, y, d) => {
+            part("w", [L(1.2, 1, x - 1.5, y - 3, x - 2.5, y - 7 + d)]); part("w", [L(1.2, 1, x + 1.5, y - 3, x + 2.5, y - 7 + d)]);
+            part("w", [E(x, y, 4.2, 3.4)]); px("e1", x - 2, y, x + 2, y); px("p2", x, y + 1);
+          };
+          part("w", [E(39, 36, 4, 4)]);
+          part("a", [L(3, 2.4, 14, 24, 10, 16, 10, 9 + t)]); part("a", [L(3, 2.4, 29, 24, 33, 16, 33, 9 + t)]);
+          paint("p", [L(1.1, 1, 13.5, 22, 10.5, 16, 10, 10 + t), L(1.1, 1, 29.5, 22, 32.5, 16, 33, 10 + t)]);
+          part("a", [E(23, 33 + t * 0.5, 15.5, 11.4 - t * 0.5)]); paint("w", [E(21, 41, 9.5, 8.5)]);
+          part("a", [E(13, 43, 4.6, 1.8)]); part("a", [E(30, 43, 4.6, 1.8)]);
+          part("a", [E(21.5, 27 + t, 12, 8)]); paint("w", [E(20, 31.5 + t, 6, 3.6)]);
+          eye(13, 25 + t, "h"); eye(26, 25 + t, "h"); px("p2", 19, 28 + t, 20, 28 + t, 21, 28 + t); px("k3", 20, 29 + t, 18, 31 + t, 19, 30 + t, 21, 30 + t, 22, 31 + t); px("p1", 11, 30 + t, 12, 30 + t, 30, 30 + t, 31, 30 + t); mouth(19, 30 + t);
+          baby(21.5, 17 + t, t); baby(42, 41, 1 - t); baby(4.5, 41, t);
+        } else { // 月で餅をつくウサギ
+          part("m", [E(26, 23, 20, 20)], { sh: 3 }); paint("M", [E(35, 15, 4, 3), E(40, 28, 3, 4), E(15, 8, 3, 2), E(33, 37, 4, 2)], "m");
+          part("w", [E(37, 37, 3.6, 3.6)]);
+          part("a", [E(25, 43, 4.4, 1.8)]); part("a", [E(34, 43, 4.4, 1.8)]);
+          part("a", [L(6, 7.8, 28, 27, 30, 36)]); part("x", [P(22, 30, 36, 28, 38, 41, 23, 41)]); paint("y", [P(22, 33, 38, 31, 38, 34, 22, 36)], "x"); px("g1", 28, 30, 29, 30, 30, 30);
+          part("a", [L(2.4, 2, 33, 15, 39, 10, 43, 10 + t, 46, 14 + t)]); part("a", [L(2.6, 2.2, 26, 14, 26, 6, 30, 2 + t)]);
+          paint("p", [L(0.9, 0.9, 26, 12, 26.4, 7), L(0.8, 0.8, 36, 12.5, 43, 10.5 + t)]);
+          part("a", [E(28, 19, 8.8, 7)]); paint("w", [E(25, 23, 4.6, 3)]);
+          eye(21, 17, "c"); eye(29, 17, "c"); px("p2", 25, 20, 26, 20); px("k3", 25, 21, 24, 22, 26, 22, 27, 22); px("p1", 34, 22); mouth(24, 22);
+          part("s", [P(1, 34, 15, 34, 13, 44.9, 3, 44.9)]); part("o", [E(8, 34, 5.4, 2)]);
+          if (!t) { part("s", [L(0.9, 0.9, 22, 29, 8, 15)], { sh: 0 }); part("s", [P(2, 13, 8, 6, 14, 12, 8, 19)]); px("s3", 5, 11, 12, 16); }
+          else { part("s", [L(0.9, 0.9, 22, 31, 9, 24)], { sh: 0 }); part("s", [P(4, 22, 13, 19, 14, 31, 5, 33)]); px("o1", 1, 30, 16, 31, 2, 27); }
+          part("a", [L(2, 2, 31, 28, 25, t ? 33 : 31, 20, t ? 30 : 27)]);
+        }
+      },
+      bear(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, move } = q;
+        if (n === 0) { part("a", [E(17, 28, 3.4, 3.4)]); part("a", [E(31, 28, 3.4, 3.4)]); paint("p", [E(17, 28, 1.6, 1.6), E(31, 28, 1.6, 1.6)]); return; }
+        if (n === 1) {
+          part("a", [E(24, 41, 6, 4)]); part("a", [E(18.6, 43.4, 2.4, 1.6)]); part("a", [E(29.4, 43.4, 2.4, 1.6)]); move(0, -3);
+          part("a", [E(17.5, 32.6 + t, 2.8, 2.8)]); part("a", [E(30.5, 32.6 + t, 2.8, 2.8)]); paint("p", [E(17.4, 32.4 + t, 1.2, 1.2), E(30.6, 32.4 + t, 1.2, 1.2)]);
+          part("a", [E(24, 38.4, 9, 6.4)]); paint("w", [E(23.5, 41.6, 4, 3)]);
+          eye(18, 37, "d"); eye(29, 37, "d"); px("k3", 23, 39, 24, 39, 22, 41, 25, 41, 23, 42, 24, 42); px("p1", 17, 40, 16, 40, 30, 40, 31, 40); mouth(23, 41);
+        } else if (n === 2) {
+          part("a", [E(24.5, 37.4, 8, 7)]); paint("w", [E(23.5, 38, 4.6, 5)]);
+          part("a", [E(16.5, 42.4, 3.2, 2.2)]); part("a", [E(31.5, 42.4, 3.2, 2.2)]); px("p1", 16, 42, 17, 42, 31, 42, 32, 42);
+          part("a", [L(2, 1.8, 18, 34, 15.5, 37 + t)]); part("a", [L(2, 1.8, 30.5, 34, 33, 37 + t)]);
+          part("a", [E(16, 18.5 + t, 3, 3)]); part("a", [E(31, 18.5 + t, 3, 3)]); paint("p", [E(16, 18.3 + t, 1.3, 1.3), E(31, 18.3 + t, 1.3, 1.3)]);
+          part("a", [E(23.5, 25.5 + t, 9.4, 8)]); paint("w", [E(22, 29.5 + t, 4.6, 3.4)]);
+          eye(17, 24 + t, "d"); eye(28, 24 + t, "d"); px("k3", 21, 27 + t, 22, 27 + t, 23, 27 + t, 22, 28 + t, 22, 29 + t, 20, 29 + t, 21, 30 + t, 23, 30 + t, 24, 29 + t); px("p1", 16, 28 + t, 29, 28 + t); mouth(21, 30 + t);
+        } else if (n <= 4) {
+          part("b", [L(3.2, 2.8, 22, 36, 22 + w * 3, 43)]); part("b", [L(3.2, 2.8, 35, 36, 34 - w * 3, 43)]);
+          part("a", [E(40.5, 28, 2.4, 2)]);
+          part("a", [E(23, 29, 9.6, 8.6), E(33, 31, 8.6, 8)]);
+          part("a", [L(3.8, 3, 18, 34, 17 - w * 3, 43)]); part("a", [L(4.4, 3, 37, 33, 38 + w * 3, 43)]);
+          px("w0", 14 - w * 3, 44, 16 - w * 3, 44, 18 - w * 3, 44, 35 + w * 3, 44, 37 + w * 3, 44, 39 + w * 3, 44);
+          part("a", [E(8, 16 + t, 2.8, 2.8)]); part("a", [E(20, 16 + t, 2.8, 2.8)]); paint("p", [E(8, 16 + t, 1.2, 1.2), E(20, 16 + t, 1.2, 1.2)]);
+          part("a", [E(14, 22.5 + t, 8.4, 7.4)]); paint("w", [E(10.6, 26 + t, 4.8, 3.6)]);
+          eye(8, 20 + t, "d"); eye(17, 20 + t, "d"); px("k3", 9, 23 + t, 10, 23 + t, 11, 23 + t, 10, 24 + t, 10, 25 + t, 8, 25 + t, 9, 26 + t, 11, 26 + t, 12, 25 + t); mouth(9, 26 + t);
+          if (n === 4) { // 木彫りのクマのように、サケをくわえる
+            const y = 28 + t;
+            part("f", [E(9, y, 7.6, 2.8), P(15, y, 21, y - 4, 20, y, 21, y + 4)]); px("o1", 4, y + 1, 6, y + 2, 8, y + 2, 10, y + 2, 12, y + 2); px("r1", 8, y, 10, y - 1, 12, y, 14, y + 1); px("k3", 3, y - 1, 5, y, 5, y + 1, 5, y - 1);
+            px("a1", 8, y - 3, 12, y - 3); px("o1", 8, y - 2, 12, y - 2); px("r1", 14, 18 + t, 15, 17 + t, 16, 24 + t);
+          }
+        } else if (n === 5) { // はちみつのつぼを抱えて座る
+          part("a", [E(25, 32, 15, 12.4)]); paint("w", [E(23.5, 34, 9, 9)]);
+          part("a", [E(12.5, 41, 5.4, 3.8)]); part("a", [E(37, 41, 5.4, 3.8)]); paint("p", [E(12, 41.6, 2.6, 1.8), E(37, 41.6, 2.6, 1.8)]); px("p1", 9, 39, 12, 38, 15, 39, 34, 39, 37, 38, 40, 39);
+          part("a", [E(13.5, 7.5 + t, 4, 4)]); part("a", [E(34.5, 7.5 + t, 4, 4)]); paint("p", [E(13.5, 7.5 + t, 1.9, 1.9), E(34.5, 7.5 + t, 1.9, 1.9)]);
+          part("a", [E(24, 15 + t, 12.4, 9.6)]); paint("w", [E(22.5, 20 + t, 6.2, 4.4)]);
+          eye(15, 14 + t, "z"); eye(30, 14 + t, "z"); px("k3", 21, 17 + t, 22, 17 + t, 23, 17 + t, 24, 17 + t, 22, 18 + t, 23, 18 + t, 22, 19 + t, 20, 19 + t, 21, 20 + t, 23, 20 + t, 24, 19 + t); px("p1", 14, 18 + t, 13, 18 + t, 33, 18 + t, 34, 18 + t, 22, 21 + t, 22, 22 + t); mouth(22, 20 + t);
+          part("s", [E(23, 33, 6.2, 5), P(18, 28, 28, 28, 28, 33, 18, 33)]); part("s", [P(16.5, 26.5, 29.5, 26.5, 29.5, 29, 16.5, 29)]); paint("g", [P(17, 26, 29, 26, 29, 28, 17, 28)], "s"); px("g1", 19, 29, 19, 30, 19, 31, 24, 29, 24, 30, 26, 29); px("g0", 22, 33, 23, 33, 24, 33, 21, 34, 25, 34, 22, 35, 23, 35, 24, 35);
+          part("a", [L(3.4, 3, 12, 27, 12, 33, 17, 35)]); part("a", [L(3.4, 3, 38, 27, 37, 33, 30, 34 - t * 2)]); px("w0", 18, 33, 19, 35, 18, 37);
+          px("g1", 41, 8 + t * 2, 42, 8 + t * 2, 43, 8 + t * 2); px("k3", 42, 9 + t * 2, 40, 8 + t * 2); px("o1", 42, 7 + t * 2, 43, 6 + t * 2, 41, 6 + t * 2);
+        } else { // 背中に木が生えた、山のヌシ
+          const pine = (x, y, s) => { part("s", [P(x - 1, y - 1, x + 1.5, y - 1, x + 1.5, y + 4, x - 1, y + 4)], { sh: 0 }); part("t", [P(x - s, y, x + 0.2, y - s * 1.5, x + s + 0.4, y)]); part("t", [P(x - s * 0.8, y - s, x + 0.2, y - s * 2.3, x + s * 0.8 + 0.4, y - s)]); };
+          part("b", [L(4, 3.8, 21, 36, 21 + w * 2, 42)]); part("b", [L(4, 3.8, 36, 36, 35 - w * 2, 42)]);
+          part("a", [E(29, 28, 16, 11.6), E(22, 26, 11, 10)]);
+          pine(37, 18, 4); pine(20, 16, 3.4); pine(28.5, 14.6, 4.6);
+          part("t", [E(28, 18, 12, 2.6), E(38, 20, 5, 2.2)], { sh: 0 }); px("t0", 18, 17, 23, 16, 24, 17, 31, 17, 34, 18, 40, 19); px("w1", 22, 17, 36, 18); px("r1", 26, 18, 32, 17, 42, 20);
+          paint("t", [P(22, 18, 25, 18, 24, 24), P(31, 18, 35, 18, 33, 25), P(39, 20, 42, 20, 41, 27)]);
+          part("a", [L(5, 4.4, 17, 35, 16 - w * 2, 41)]); part("a", [L(5.6, 4.4, 39, 34, 40 + w * 2, 41)]);
+          px("w0", 12 - w * 2, 44, 14 - w * 2, 44, 16 - w * 2, 44, 18 - w * 2, 44, 37 + w * 2, 44, 39 + w * 2, 44, 41 + w * 2, 44);
+          part("a", [E(5.5, 18.5 + t, 2.8, 2.8)]); part("a", [E(18.5, 18.5 + t, 2.8, 2.8)]); paint("p", [E(5.5, 18.5 + t, 1.2, 1.2), E(18.5, 18.5 + t, 1.2, 1.2)]);
+          part("a", [E(12, 26 + t, 9.6, 8.6)]); paint("w", [E(8, 30 + t, 5.4, 4.2)]); paint("b", [P(12, 18 + t, 15, 18 + t, 13, 23 + t)]);
+          eye(5, 23 + t, "c"); eye(14, 23 + t, "c"); px("k3", 6, 27 + t, 7, 27 + t, 8, 27 + t, 9, 27 + t, 7, 28 + t, 8, 28 + t, 7, 29 + t, 4, 32 + t, 5, 31 + t, 6, 31 + t, 7, 31 + t, 8, 31 + t, 9, 31 + t, 10, 32 + t); px("o1", 5, 32 + t, 9, 32 + t); mouth(6, 31 + t, 1);
+        }
+      },
+      slime(q, n, t) {
+        const { E, P, L, part, paint, px, eye, mouth, line } = q;
+        const shine = (x, y, s = 1) => { for (let i = 0; i < 2 + s; i++) px("o1", x - i * 0.6, y + i); px("o1", x + 1, y); };
+        if (n === 0) return;
+        if (n === 1) {
+          part("a", [E(24, 40 + t * 0.4, 6.8 + t, 4.9 - t * 0.5), P(20, 37, 24.5, 30 + t * 2, 28, 37)]); shine(20, 37 + t);
+          eye(21, 39, "d"); eye(27, 39, "d"); px("k3", 23, 41, 24, 42, 25, 41); mouth(24, 41);
+        } else if (n === 2) {
+          part("a", [E(24, 38.2 + t * 0.5, 9.4 + t, 6.6 - t * 0.5), L(3, 0.8, 24, 33, 25, 28 + t, 29, 26 + t * 2)]); shine(18, 34 + t, 2); px("a0", 31, 39, 30, 41);
+          eye(19, 36 + t); eye(27, 36 + t); px("k3", 22, 40, 23, 41, 24, 41, 25, 40); px("p1", 18, 40, 30, 40); mouth(23, 40);
+        } else if (n === 3) {
+          part("a", [E(24, 36 + t * 0.5, 12.4 + t, 8.8 - t * 0.5), E(24, 42.6, 15 + t, 2.2), L(2.6, 0.8, 20, 29, 19, 24 + t, 15, 23 + t * 2)]); shine(16, 31 + t, 3); px("a0", 33, 36 + t, 34, 36 + t, 33, 40, 30, 32 + t);
+          eye(18, 33 + t, "l"); eye(27, 33 + t, "l"); px("k3", 21, 39, 22, 40, 23, 40, 24, 40, 25, 40, 26, 39); px("p1", 15, 38, 16, 38, 32, 38); mouth(23, 40);
+        } else if (n === 4) { // 伝説の剣がささっている
+          part("a", [E(24, 36 + t * 0.5, 13 + t, 8.8 - t * 0.5), E(24, 42.6, 16 + t, 2.2)]);
+          part("f", [P(31, 14 + t, 34.5, 14 + t, 30.5, 34 + t, 27.5, 34 + t)]); line("f0", 32, 16 + t, 29, 32 + t);
+          part("g", [L(1.1, 1.1, 27, 13 + t, 38, 15 + t)], { sh: 0 }); part("s", [L(1, 1, 33, 12 + t, 34.5, 6 + t)], { sh: 0 }); part("x", [E(34.8, 4.6 + t, 1.8, 1.8)], { sh: 0 });
+          paint("B", [P(20, 28 + t, 36, 28 + t, 36, 36 + t, 20, 36 + t)], "f"); px("a3", 27, 28 + t, 28, 27 + t, 33, 27 + t, 34, 28 + t);
+          shine(15, 31 + t, 3); eye(15, 33 + t, "h"); eye(23, 33 + t, "h"); px("k3", 18, 38, 19, 39, 20, 39, 21, 39, 22, 38); mouth(19, 39);
+        } else if (n === 5) { // 鏡もち
+          const s = t ? 1 : -1;
+          part("a", [E(24, 38.4, 17, 6.2)]); shine(12, 35, 2);
+          part("a", [E(24, 28.4 + t * 0.6, 12.6, 5.6)]); shine(15, 26, 2);
+          part("a", [E(24 + s, 19.8 + t, 8.6, 5)]); shine(18 + s, 17 + t, 1);
+          part("c", [E(24 + s, 12 + t, 4.4, 3.6)]); px("c0", 22 + s, 10 + t); part("t", [P(24 + s, 9 + t, 26 + s, 5 + t, 31 + s, 6 + t, 28 + s, 9 + t)]); px("s2", 24 + s, 8 + t);
+          eye(20 + s, 18 + t, "h"); eye(26 + s, 18 + t, "h"); px("k3", 24 + s, 21 + t, 25 + s, 21 + t);
+          eye(19, 26 + t); eye(28, 26 + t); px("k3", 23, 30, 24, 31, 25, 30); mouth(23, 30);
+          eye(15, 36, "l"); eye(31, 36, "l"); px("k3", 22, 40, 23, 41, 24, 41, 25, 41, 26, 40); px("p1", 12, 40, 13, 40, 36, 40, 37, 40); mouth(23, 40, 1);
+        } else { // 城を飲みこんだ巨大スライム
+          part("a", [E(24, 27 + t * 0.6, 20.5 + t * 0.6, 18 - t * 0.6), E(24, 42.4, 23, 2.4), L(4, 1, 30, 14, 36, 6 + t, 42, 4 + t * 2), L(3, 1, 12, 18, 7, 12 + t, 3, 13 + t)]);
+          paint("B", [E(34, 39, 8, 3), P(28, 25, 40, 25, 40, 39, 28, 39), P(27, 22, 31, 22, 31, 39, 27, 39), P(37, 24, 41, 24, 41, 39, 37, 39), P(32, 19, 36, 19, 36, 30, 32, 30), P(31, 19.5, 34, 13, 37, 19.5)]);
+          px("a1", 28, 22, 30, 22, 38, 24, 40, 24, 32, 25, 34, 25, 36, 25);
+          px("g1", 34, 21, 34, 22, 29, 26, 29, 27, 39, 28, 39, 29, 33, 29, 35, 29); paint("k", [E(34, 36, 1.9, 3), P(32.5, 36, 35.9, 36, 35.9, 39, 32.5, 39)], "B"); px("r1", 34, 12, 34, 11, 35, 11, 36, 11, 35, 12);
+          px("f1", 21, 17 + t, 22, 17 + t, 23, 17 + t, 24, 16 + t, 24, 18 + t);
+          shine(9, 18 + t, 4); px("o1", 14, 13, 15, 12); px("a0", 20, 14, 18, 22 - t * 2, 23, 24 - t);
+          eye(7, 26 + t, "l"); eye(18, 26 + t, "l"); px("e1", 6, 25 + t, 7, 24 + t, 20, 24 + t, 21, 25 + t);
+          for (let i = 0; i < 13; i++) px("k3", 7 + i, 35 + (i > 1 && i < 11 ? 1 : 0) + (i > 3 && i < 9 ? 1 : 0)); px("o1", 9, 37, 17, 37); mouth(11, 37, 2);
+        }
+      },
+      dragon(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, line } = q;
+        // つばさ（つけ根 x, y）
+        const wing = (x, y, s) => {
+          part("x", [P(x, y, x + s * 0.35, y - s * 1.1 + t * 4, x + s * 1.25, y - s * 0.95 + t * 5, x + s, y - s * 0.6 + t * 4, x + s * 1.15, y - s * 0.3 + t * 3, x + s * 0.8, y - s * 0.2 + t * 2, x + s * 0.8, y + s * 0.15, x + s * 0.3, y + s * 0.25)]);
+          part("a", [L(1, 0.7, x, y, x + s * 0.35, y - s * 1.1 + t * 4, x + s * 1.25, y - s * 0.95 + t * 5)], { sh: 0 });
+          line("x3", x + s * 0.35, y - s + t * 4, x + s * 0.95, y - s * 0.35 + t * 3); line("x3", x + s * 0.3, y - s * 0.9 + t * 4, x + s * 0.6, y + s * 0.02);
+        };
+        // おとなの体（dy：上にずらす）
+        const grown = (dy, look) => {
+          const y = (v) => v + dy;
+          wing(29, y(27), 16);
+          part("a", [L(4, 0.8, 33, y(38), 40, y(42), 45, y(40), 45, y(34))]); part("x", [P(43, y(35), 45, y(29), 48, y(35))]);
+          part("b", [L(2.6, 2, 22, y(36), 21 + w * 2, y(43))]);
+          part("a", [E(28, y(35), 9, 7.4), L(5.6, 3.6, 25, y(32), 20, y(25), 19, y(17 + t))]);
+          paint("w", [L(3, 2, 22, y(41), 18, y(34), 15.6, y(26), 15.6, y(19))]);
+          part("a", [L(4, 2.4, 31, y(37), 33, y(40), 32 - w * 2, y(43))]); part("a", [L(2.2, 1.8, 24, y(37), 23 - w * 2, y(43))]);
+          px("w0", 20 - w * 2, y(44), 22 - w * 2, y(44), 29 - w * 2, y(44), 31 - w * 2, y(44));
+          for (const [a, b] of [[24, 18], [25, 22], [27, 26]]) part("x", [P(a - 1, y(b + t), a + 3, y(b - 1 + t), a, y(b + 3 + t))], { sh: 0 });
+          part("g", [L(1.4, 0.6, 21, y(11 + t), 26, y(8 + t), 29, y(4 + t))], { sh: 0 }); part("g", [L(1.4, 0.6, 16, y(10 + t), 18, y(6 + t), 22, y(2 + t))], { sh: 0 });
+          part("a", [E(18, y(14 + t), 6, 5), L(3.4, 2.8, 14, y(16 + t), 8, y(17 + t))]); paint("w", [P(4, y(18.5 + t), 18, y(18.5 + t), 18, y(22 + t), 4, y(22 + t))]);
+          px("k3", 5, y(15 + t), 7, y(19 + t), 8, y(19 + t), 9, y(19 + t), 10, y(18 + t), 11, y(18 + t), 12, y(18 + t)); px("o1", 8, y(20 + t), 11, y(19 + t));
+          eye(13, y(11 + t), look); mouth(7, y(19 + t), 1);
+        };
+        if (n === 0) { part("g", [L(1.4, 0.7, 20, 28, 17, 24, 17, 20)], { sh: 0 }); part("g", [L(1.4, 0.7, 28, 28, 31, 24, 31, 20)], { sh: 0 }); return; }
+        if (n === 1) {
+          part("a", [L(2, 0.7, 29, 42, 34, 42, 37, 39 + t)]); wing(27, 38, 7);
+          part("a", [E(26, 40, 6, 4.4)]); paint("w", [E(23, 43, 4, 3)]);
+          part("a", [E(21, 35 + t, 7.6, 6)]); part("a", [L(3, 2.6, 17, 37.5 + t, 14, 38 + t)]); px("k3", 13, 37 + t); paint("w", [E(16, 40.5 + t, 5, 1.6)]);
+          eye(17, 33 + t); px("p1", 22, 38 + t, 23, 38 + t); mouth(13, 39 + t);
+          part("w", [P(15, 30 + t, 17, 26 + t, 22, 24 + t, 28, 26 + t, 30, 30 + t, 28, 29 + t, 26, 31 + t, 24, 29 + t, 21, 31 + t, 19, 29 + t, 17, 31 + t)]); paint("x", [E(21, 27 + t, 1.5, 1.2), E(26, 28 + t, 1.2, 1)], "w");
+        } else if (n === 2) {
+          part("a", [L(3.4, 0.8, 31, 41, 38, 43, 43, 40, 43, 36)]); part("x", [P(41, 37, 43, 32, 46, 37)]); wing(29, 33, 10);
+          part("a", [E(26.5, 37.6, 7.4, 6.8)]); paint("w", [E(22.5, 39, 4, 5.4)]);
+          part("a", [E(21, 43, 3.2, 1.6)]); part("a", [E(30, 43, 3.4, 1.6)]); part("a", [L(1.5, 1.3, 22, 35, 18, 37 - t)]);
+          part("g", [L(1.3, 0.6, 24, 21 + t, 28, 17 + t)], { sh: 0 }); part("g", [L(1.3, 0.6, 19, 20 + t, 20, 15 + t)], { sh: 0 });
+          part("a", [E(21.5, 27 + t, 8, 7)]); part("a", [L(4, 3.4, 17, 30 + t, 12, 31 + t)]); paint("w", [E(14, 34 + t, 8, 2.2)]);
+          part("x", [P(28, 22 + t, 33, 23 + t, 29, 27 + t)], { sh: 0 }); part("x", [P(28.5, 28 + t, 33, 30 + t, 28, 32 + t)], { sh: 0 });
+          px("k3", 10, 30 + t, 11, 33 + t, 12, 33 + t, 13, 33 + t, 14, 32 + t); px("o1", 12, 34 + t); eye(16, 24 + t, "m"); eye(23, 24 + t, "m"); px("p1", 24, 30 + t, 25, 30 + t); mouth(11, 33 + t);
+        } else if (n === 3) grown(0, "m");
+        else if (n === 4) {
+          grown(0, "c"); part("x", [L(1.8, 1.8, 17, 24, 21, 25, 25, 23)]); part("g", [E(18, 27, 2.2, 2.2)]); px("g3", 18, 27);
+          if (t) { part("r", [P(5, 19, 0, 17, 2, 21, 0, 25, 6, 24, 8, 21)]); px("g1", 4, 20, 5, 21, 4, 22, 5, 22, 3, 21); px("o1", 6, 21); } else { px("g1", 4, 20); px("r1", 3, 19); }
+        } else if (n === 5) { // 財宝の山にすわる
+          grown(-6, "c");
+          part("g", [P(0, 45, 4, 39, 12, 36, 20, 38, 27, 34, 35, 36, 43, 39, 48, 45)], { sh: 3 });
+          for (const [x, y] of [[8, 39], [14, 41], [20, 40], [27, 37], [33, 39], [40, 41], [5, 43], [11, 43], [24, 43], [30, 42], [36, 43], [17, 43], [43, 43]]) { px("g0", x, y, x + 1, y); px("g3", x + 2, y, x, y + 1, x + 1, y + 1); }
+          part("x", [P(21, 41, 23, 39, 26, 39, 28, 41, 24.5, 44.5)], { sh: 1 }); px("o1", 23, 40); part("r", [E(37.5, 38.5, 2, 1.8)], { sh: 1 }); px("o1", 37, 38, 7, 37, 7, 36, 6, 37, 8, 37, 7, 38);
+        } else { // 東洋の龍
+          const coil = (r0, r1, ...v) => part("a", [L(r0, r1, ...v)], { sh: 3 }), d = t;
+          coil(0.8, 3.4, 46, 30 + d, 44, 38 + d, 37, 41, 28, 40); part("x", [P(44, 32 + d, 47.5, 24 + d, 46, 33 + d)]);
+          coil(3.4, 4.4, 28, 40, 16, 41, 10, 36, 15, 31); paint("w", [L(1, 1.4, 30, 43, 17, 44, 9, 39)]);
+          coil(4.4, 4.8, 15, 31, 25, 30, 37, 32, 42, 26); paint("w", [L(1.4, 1.4, 17, 34.6, 26, 33.6, 37, 35.6)]);
+          coil(4.8, 4.4, 42, 26, 43, 18, 36, 15, 28, 19 - d, 20, 17 - d); paint("w", [L(1.5, 1.4, 38, 22, 34, 19, 29, 23 - d, 22, 21.4 - d)]);
+          for (const [x, y, a, b] of [[41, 13, 44, 10], [36, 11, 38, 7], [30, 14 - d, 31, 9 - d], [46.5, 19, 48, 16], [20, 27, 20, 23], [28, 26, 29, 22], [35, 28, 34, 24], [24, 36.5, 23, 33], [33, 37, 33, 33]]) part("x", [P(x - 2, y + 1, a, b, x + 2, y + 1)], { sh: 0 });
+          part("a", [L(1.6, 1.2, 32, 21 - d, 31, 26, 28, 27)]); px("w0", 26, 27, 27, 28, 28, 29); part("g", [E(24.5, 26.5, 3, 3)]); px("o1", 23, 25);
+          part("x", [P(15, 10 - d, 24, 5 - d, 22, 10 - d, 27, 11 - d, 23, 14 - d, 27, 19 - d, 20, 19 - d, 18, 23 - d, 14, 19 - d)]);
+          part("g", [L(1.2, 0.6, 16, 9 - d, 19, 5 - d, 24, 2 - d)], { sh: 0 }); part("g", [L(1, 0.6, 19, 5 - d, 18, 1.5 - d)], { sh: 0 }); part("g", [L(1.2, 0.6, 12, 8 - d, 12, 4 - d, 14, 1 - d)], { sh: 0 });
+          part("a", [E(14, 13 - d, 6.4, 5.4), L(3.6, 3, 10, 15 - d, 5, 15.5 - d)]); paint("w", [P(1, 17 - d, 16, 17 - d, 15, 21 - d, 1, 21 - d)]);
+          px("k3", 3, 13 - d, 4, 17 - d, 5, 17 - d, 6, 17 - d, 7, 16 - d, 8, 16 - d, 9, 17 - d, 10, 17 - d, 11, 16 - d); px("o1", 5, 18 - d, 8, 17 - d, 10, 18 - d);
+          eye(8, 10 - d, "c"); mouth(4, 17 - d, 1);
+          line("g1", 3, 12 - d, 0, 9); line("g1", 7, 19 - d, 4, 24); line("g1", 4, 24, 5, 27 + d); line("w1", 11, 20 - d, 10, 24 - d); line("w1", 13, 20 - d, 13, 25 - d);
+        }
+      },
+      dino(q, n, t, w) {
+        const { E, P, L, part, paint, px, eye, mouth, line } = q;
+        if (n === 0) { part("x", [P(20, 28, 21, 23, 24, 27)]); part("x", [P(23, 26, 25, 20, 28, 27)]); part("x", [P(27, 28, 30, 24, 31, 29)]); return; }
+        if (n === 1) {
+          part("a", [E(25, 38, 5.4, 5)]); part("a", [L(1.2, 1, 21, 38, 18, 38 - t)]); part("a", [E(21.5, 32 + t, 7.4, 6)]); part("a", [L(3.4, 2.8, 17, 34.5 + t, 13, 34.5 + t)]); paint("w", [E(15, 37.6 + t, 6, 1.8)]);
+          paint("b", [E(24, 27 + t, 2, 1.4), E(28, 31 + t, 1.4, 1.6)]);
+          px("k3", 11, 33 + t, 12, 36 + t, 13, 36 + t, 14, 36 + t, 15, 35 + t); px("o1", 14, 37 + t); eye(19, 30 + t); px("p1", 22, 35 + t, 23, 35 + t); mouth(12, 36 + t);
+          part("w", [P(15, 39, 17, 41, 19, 38.5, 22, 41, 25, 38.5, 28, 41, 31, 38.5, 33, 39, 32, 44.9, 17, 44.9)]); paint("x", [E(20, 43, 1.6, 1.2), E(28, 43, 2, 1.2)], "w");
+        } else if (n === 2) {
+          part("a", [L(5, 0.8, 29, 37, 36, 41, 42, 40, 45, 36 + t)]);
+          part("b", [L(2.4, 2.2, 24, 39, 23 + w * 2, 43)]);
+          part("a", [E(27, 36, 7, 6.8), L(5, 6, 22, 28 + t, 26, 34)]); paint("w", [E(21.5, 37, 3.6, 5.4)]);
+          part("a", [L(3, 2.4, 30, 38, 29 - w * 2, 43)]); part("a", [E(27 - w * 2, 43.3, 3.4, 1.4)], { sh: 0 }); part("a", [E(21 + w * 2, 43.5, 2.6, 1.2)], { sh: 0 });
+          part("a", [L(1.2, 1, 20, 34, 17, 35 - t)], { sh: 0 });
+          part("a", [E(20.5, 25 + t, 8, 7)]); part("a", [L(4.6, 4, 16, 28 + t, 11.5, 28.5 + t)]); paint("w", [E(13.5, 33 + t, 8, 3)]);
+          paint("b", [E(22, 19 + t, 2.4, 1.6), E(27, 24 + t, 1.6, 2.4), E(32, 34, 2, 2), E(38, 39, 2, 1.4)]);
+          px("k3", 9, 27 + t, 9, 31 + t, 10, 31 + t, 11, 31 + t, 12, 31 + t, 13, 31 + t, 14, 30 + t, 15, 30 + t); px("o1", 10, 32 + t, 13, 32 + t); eye(16, 22 + t); px("p1", 20, 29 + t, 21, 29 + t); mouth(10, 31 + t);
+        } else if (n <= 5) {
+          const o = n === 5 ? 2 : 0; // 王さま：口を大きく開けてほえる。羽毛が生える
+          part("a", [L(6.4, 0.8, 30, 31, 38, 33, 44, 31, 47, 25 + t * 2)]);
+          part("b", [L(4, 2.2, 25, 35, 22 + w * 3, 38, 24 + w * 3, 43)]); part("b", [E(22 + w * 3, 43.4, 3.2, 1.3)], { sh: 0 });
+          part("a", [L(5.4, 7.4, 20, 18 + t, 22, 24 + t, 28, 31)]);
+          paint("w", [L(3, 4, 17, 25 + t, 21, 33, 27, 38)]);
+          paint("b", [P(22, 16, 28, 18, 23, 21), P(25, 21, 32, 23, 27, 26), P(30, 25, 37, 26, 32, 31), P(36, 27, 41, 28, 38, 33), P(42, 28, 46, 27, 43, 32)]);
+          part("a", [L(5, 2.4, 31, 35, 35, 38, 31 - w * 3, 43)]); part("a", [E(29 - w * 3, 43.4, 4, 1.4)], { sh: 0 }); px("w0", 25 - w * 3, 44, 27 - w * 3, 44, 19 + w * 3, 44);
+          part("a", [L(1.3, 1, 18, 28, 14, 30, 14, 33 - t)], { sh: 0 }); px("w0", 13, 34 - t, 15, 34 - t);
+          if (n === 5) { part("x", [P(19, 9 + t, 24, 3 + t, 24, 8 + t, 29, 6 + t, 28, 11 + t, 33, 12 + t, 30, 15 + t, 34, 19 + t, 29, 20 + t, 22, 16 + t)]); paint("y", [P(22, 11 + t, 29, 10 + t, 28, 17 + t, 23, 15 + t)], "x"); part("x", [P(44, 30, 46, 22 + t * 2, 48, 28 + t)]); }
+          // 下あご → 上あごの順
+          part("a", [L(2.6, 1.6, 18, 20 + t, 13, 22 + t + o, 7, 22 + t + o * 2)]); paint("w", [P(2, 22 + t + o, 18, 21 + t, 18, 30 + t, 2, 30 + t)]);
+          if (o) part("p", [P(16, 19 + t, 6, 20 + t, 7, 23 + t, 16, 22 + t)], { sh: 0, line: false });
+          part("a", [E(17, 14 + t, 6.6, 5.4), L(4.4, 3.4, 14, 15.5 + t, 6, 16.5 + t)]);
+          for (let i = 0; i < 4; i++) px("o1", 5 + i * 3, 20 + t); px("k3", 3, 15 + t); if (!o) for (let i = 4; i < 16; i++) if ((i - 5) % 3) px("k3", i, 20 + t);
+          eye(13, 11 + t, n === 3 ? "m" : "c"); mouth(6, 21 + t, 1);
+          if (n === 4) { px("r1", 10, 13 + t, 11, 14 + t, 10, 15 + t, 11, 13 + t); part("o", [L(1.3, 1.3, 4, 23 + t, 15, 25 + t), E(3, 22 + t, 1.8), E(2.6, 24.5 + t, 1.6), E(16, 24 + t, 1.8), E(16, 26.5 + t, 1.6)], { sh: 1 }); part("x", [L(1.6, 1.6, 41, 35, 44, 30)]); }
+        } else { // 大怪獣
+          part("a", [L(7, 1.2, 30, 38, 38, 41, 45, 38, 46, 29 + t, 43, 24 + t)]);
+          for (const [x, y, s, a] of [[25, 9, 4, -0.5], [30, 14, 5.5, -0.2], [35, 21, 6.5, 0], [38, 29, 5.5, 0.3], [42, 34, 4, 0.6]]) part("y", [P(x - s * 0.7, y + s * 0.5, x + s * 0.2, y - s * 0.7, x + s * 1.1, y - s * 0.9 + a * 4, x + s * 0.7, y + s * 0.2, x + s * 1.3, y + s * 0.7, x, y + s)]);
+          part("b", [L(5, 3.4, 22, 37, 20 + w * 2, 43)]);
+          part("a", [L(6, 11, 20, 15 + t * 0.5, 23, 22, 27, 33)]); paint("w", [L(4, 7.5, 15, 18, 17, 26, 20, 37)]); for (const y of [22, 25, 28, 31, 34]) line("w2", 14 + (y > 28 ? 1 : 0), y, 21, y);
+          part("a", [L(6.4, 4, 31, 36, 33 - w * 2, 42)]); px("w0", 28 - w * 2, 44, 30 - w * 2, 44, 32 - w * 2, 44, 16 + w * 2, 44, 18 + w * 2, 44);
+          paint("b", [E(34, 30, 2, 2), E(37, 35, 1.6, 1.6), E(29, 22, 1.6, 2), E(41, 41, 2, 1.4)]);
+          part("a", [L(2.4, 1.8, 23, 23, 16, 27, 11, 26 - t)]); px("w0", 9, 25 - t, 9, 27 - t, 10, 28 - t);
+          part("a", [L(2.6, 1.8, 18, 14, 12, 17, 7, 17)]); paint("w", [P(2, 16.5, 18, 16.5, 18, 24, 2, 24)]); part("p", [P(17, 13, 6, 13.5, 7, 16, 16, 16.5)], { sh: 0, line: false });
+          part("a", [E(17, 8.5, 6.4, 5), L(4, 3, 13, 9.5, 6, 10.4)]); for (let i = 0; i < 4; i++) px("o1", 5 + i * 3, 13); px("k3", 3, 9); part("y", [P(18, 5, 21, 0, 24, 5)]);
+          eye(11, 6, "c"); mouth(6, 14, 1);
+          if (t) { px("y0", 4, 14, 3, 15, 5, 15, 2, 16, 6, 14); px("o1", 4, 15); }
+        }
+      },
+    };
+
+    // たまご。顔が少しのぞいている（耳などは PET_ART が先に描く）
+    function petEgg(q, kind, t) {
+      const { E, P, L, part, paint, px } = q;
+      part("w", [E(24, 35.4, 9.2, 9.4), E(24, 32, 7.6, 8.6)]);
+      const spot = {
+        cat: [P(15, 41, 19, 38, 23, 41, 27, 38, 33, 41, 33, 43, 27, 40.5, 23, 43, 19, 40.5, 15, 43)], dog: [E(30, 39, 4, 3.4), E(18, 42, 2.4, 2)],
+        rabbit: [P(14, 38, 34, 38, 34, 39.4, 14, 39.4), P(14, 41, 34, 41, 34, 42, 14, 42)], bear: [E(19, 40, 1.8), E(24, 42, 1.8), E(29, 40, 1.8)], slime: [E(24, 46, 12, 5)],
+        dragon: [P(16, 38, 18, 41, 20, 38), P(22, 38, 24, 41, 26, 38), P(28, 38, 30, 41, 32, 38), P(19, 41.5, 21, 44, 23, 41.5), P(25, 41.5, 27, 44, 29, 41.5)], dino: [E(18, 40, 2.4, 2.2), E(28, 41.5, 3, 2.4), E(23, 43, 1.4)],
+      }[kind];
+      paint("a", spot, "w");
+      part("k", [P(16.5, 33, 18.5, 29.5, 20.5, 31, 23, 28.4, 25.5, 30.6, 28, 29, 31.5, 33, 29.5, 36.6, 27, 35.4, 24.5, 37.4, 21.5, 35.4, 19, 36.6)], { sh: 0, line: false });
+      px("g0", 20, 32, 21, 32, 20, 33, 21, 33, 27, 32, 28, 32, 27, 33, 28, 33); px("k3", t ? 20 : 21, 33, t ? 27 : 28, 33);
+      if (kind === "slime") part("a", [E(24, 26.5, 6.4, 3.4), L(1.6, 1, 18.5, 27, 17, 32 + t), L(1.6, 1, 29.5, 27, 31, 34 - t)]);
+    }
+
+    // 材料ごとの4色（明るい・ふつう・影・輪郭）。a：体の色（飼い主が選んだ色相）
+    function petPalette(hue, stage, mood) {
+      const h = ((Number(hue) || 0) + 360) % 360, weak = mood === "weak";
+      const c = (hh, s, l) => `hsl(${Math.round((hh + 360) % 360)} ${weak ? Math.round(s * 0.45) : s}% ${l}%)`;
+      // 影は青紫のほうへ、明るいところは黄色のほうへ色相をずらす
+      const to = (a, b, k) => { const d = ((b - a + 540) % 360) - 180; return a + Math.max(-k, Math.min(k, d)); };
+      const l = h > 40 && h < 200 ? -8 : h > 280 ? 5 : 0, s = h > 280 || (h > 70 && h < 170) ? 46 : 58;
+      const pal = {
+        a: [c(to(h, 55, 14), 78, 76 + l / 2), c(h, s, 62 + l), c(to(h, 265, 16), s - 14, 46 + l), c(to(h, 265, 34), 42, 20)],
+        w: ["#fffdf2", "#f8ecd2", "#d9bfa4", "#5a3b3f"], k: ["#4a3f55", "#2b2333", "#1d1726", "#1d1726"], o: ["#ffffff", "#ffffff", "#d5dbe6", "#5b5f7a"],
+        x: [c(h + 175, 60, 72), c(h + 180, 46, 52), c(h + 195, 44, 37), c(h + 205, 45, 19)], y: [c(h + 165, 85, 84), c(h + 170, 72, 66), c(h + 180, 60, 50), c(h + 195, 50, 25)],
+        p: ["#f7b7b2", "#e58e8e", "#b85c68", "#5c2c3e"], r: ["#f07f5f", "#d24a3e", "#97303b", "#4a1a2a"], g: ["#ffe9a0", "#f0bd4a", "#bd7d2e", "#5f3721"],
+        c: ["#ffc27a", "#f08b35", "#bf5a26", "#642a1c"], t: ["#a9cf6b", "#5f9b4a", "#3b6b45", "#1f3a35"], s: ["#c99a6b", "#9c6b45", "#6d4636", "#38232a"],
+        f: ["#e3edf2", "#a9bfcc", "#74899f", "#333b55"], n: ["#5d5570", "#3a3348", "#272033", "#16121f"], m: ["#fff3c4", "#f6dd96", "#e0b872", "#a97c50"], M: ["#e8c883", "#e8c883", "#cfa263", "#a97c50"],
+        e: ["#5b4a66", "#241a2b", "#241a2b", "#241a2b"], i: ["#ffd75e", "#ffc83a", "#ffc83a", "#ffc83a"],
+      };
+      if (stage === 7) { // 神さま：白磁と金
+        pal.x = pal.a; pal.y = pal.a;
+        pal.a = ["#ffffff", "#f6efdd", "#d8c08d", "#7a5528"]; pal.w = ["#fff6cf", "#f3d98c", "#cf9f48", "#7a5528"];
+      } else if (stage >= 8) { // 宇宙：夜空の体に、選んだ色の輪郭
+        const glow = c(h, 85, 70);
+        pal.a = ["#3c3d86", "#23245c", "#15163f", glow]; pal.b = ["#23245c", "#191a48", "#101133", c(h, 60, 48)];
+        pal.w = ["#6d74c4", "#474d9c", "#31367a", c(h, 60, 52)]; pal.x = [c(h, 95, 82), c(h, 80, 66), c(h + 20, 65, 48), c(h + 30, 60, 26)]; pal.y = [c(h + 40, 95, 88), c(h + 40, 85, 74), c(h + 30, 70, 56), c(h + 30, 60, 30)];
+        pal.e = ["#ffffff", glow, glow, glow]; pal.k = ["#8a8fd8", "#b9c2ff", "#0c0c26", c(h, 70, 78)]; pal.i = ["#ffffff", "#ffffff", "#ffffff", "#ffffff"];
+      }
+      pal.b ||= [pal.a[1], pal.a[2], pal.a[2], pal.a[3]];
+      pal.B = stage >= 7 ? pal.b : [c(h, s - 8, 54 + l), c(h, s - 8, 54 + l), c(h, s - 10, 44 + l), pal.a[3]];
+      return pal;
+    }
+
+    // 1コマの絵（canvas。.box = 絵のある範囲 [左, 上, 右, 足もとの左, 足もとの右]）。look は petPad の face と同じ
+    const petFrames = new Map();
+    function petFrame(kind, hue, stage, mood = "happy", t = 0, w = 0, look = mood === "weak" ? "weak" : "open") {
+      const key = [kind, hue, stage, mood === "weak", t, w, look].join();
+      if (petFrames.has(key)) return petFrames.get(key);
+      if (petFrames.size > 400) petFrames.clear();
+      const q = petPad(), n = Math.min(stage, 6), k = PET_ART[kind] ? kind : "cat";
+      PET_ART[k](q, n, t, w);
+      if (n === 0) petEgg(q, k, t); else q.face(look);
+      const pal = petPalette(hue, stage, mood);
+      const c = document.createElement("canvas");
+      c.width = PET_W; c.height = PET_H;
+      const ctx = c.getContext("2d"), box = [PET_W, PET_H, 0, PET_W, 0];
+      q.g.forEach((v, i) => {
+        if (!v) return;
+        const x = i % PET_W, y = (i / PET_W) | 0;
+        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x);
+        if (y > PET_H - 4) { box[3] = Math.min(box[3], x); box[4] = Math.max(box[4], x); }
+        let color = pal[v[0]][v[1]];
+        if (stage >= 8 && "abw".includes(v[0])) { // 体の中で星がまたたく。輪郭の色は外側だけ
+          if (v[1] === "3") { if (q.g[i - 1] && q.g[i + 1] && q.g[i - PET_W] && (y === PET_H - 1 || q.g[i + PET_W])) color = "#4a4f9e"; }
+          else if ([3, 40 + t * 30].includes((i * 7919) % 97)) color = "#fff";
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
+      });
+      c.box = box;
+      petFrames.set(key, c);
+      return c;
+    }
+    // 画面に置く絵（HTML）。2コマをくり返す。cls に pt-still があれば動かさない
+    const petSheets = new Map();
+    function petSprite(kind, hue, stage, mood = "happy", cls = "w-32 h-32") {
+      const still = cls.includes("pt-still"), key = [kind, hue, stage, mood === "weak", still].join();
+      if (!petSheets.has(key)) {
+        if (petSheets.size > 100) petSheets.clear();
+        const frames = (still ? [0] : [0, 1]).map((t) => petFrame(kind, hue, stage, mood, t));
+        const x0 = Math.min(...frames.map((f) => f.box[0])), y0 = Math.min(...frames.map((f) => f.box[1])), x1 = Math.max(...frames.map((f) => f.box[2])) + 1;
+        const side = Math.max(26, x1 - x0, PET_H - y0), k = Math.ceil(224 / side); // 大きめに作っておき、縮めて表示する
+        const c = document.createElement("canvas");
+        c.width = side * k * frames.length; c.height = side * k;
+        const ctx = c.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+        frames.forEach((f, i) => ctx.drawImage(f, x0, y0, x1 - x0, PET_H - y0, (i * side + ((side - (x1 - x0)) >> 1)) * k, (side - (PET_H - y0)) * k, (x1 - x0) * k, (PET_H - y0) * k));
+        petSheets.set(key, c.toDataURL());
+      }
+      return `<span class="pt ${cls}" aria-hidden="true" style="background-image:url(${petSheets.get(key)})"></span>`;
+    }
+    const petArt = (p, cls) => petSprite(p.kind, p.hue, petStage(petLevel(p.exp)), petMood(p), cls);
+
+    // 食べ物・ハートなどの小さな絵
+    const PET_STAMPS = {
+      rice: ["....kkk....", "...kwwwk...", "..kwwwwwk..", "..kwwwwwk..", ".kwwwwwwwk.", ".kwwkkkwwk.", "kwwkkkkkwwk", "kwwkkkkkwwk", ".kwkkkkkwk.", "..kkkkkkk.."],
+      meat: [".....kkk.....", "...kkmMmkk...", "kkkmMmmmmkkk.", "kwwmMmmmmmwwk", "kwwmmmmmmmwwk", "kkkmmmmmnkkk.", "...knmmnnk...", "....kkkkk...."],
+      cake: [".....r.....", "....rrr....", "..kkkkkkk..", ".kwwwwwwwk.", "kwwwwwwwwwk", "kwpwwpwwpwk", "kyyyyyyyyyk", "kpppppppppk", "kyyyyyyyyyk", "kyyyyyyyyyk", ".kkkkkkkkk."],
+      cookie: ["..kkkkk..", ".kyyyyyk.", "kysyyysyk", "kyyysyyyk", "kyyyyyyyk", "kysyysyyk", "kyyyyyysk", ".kyysyyk.", "..kkkkk.."],
+      heart: [".rr.rr.", "rwrrrrr", "rrrrrrr", ".rrrrr.", "..rrr..", "...r..."],
+      star: ["..y..", "..y..", "yywyy", "..y..", "..y.."],
+      z: ["wwww", "..w.", ".w..", "wwww"],
+      drop: [".b.", ".b.", "bbb", "bwb", ".b."],
+    };
+    const PET_STAMP_COLORS = { k: "#2b2333", w: "#fffdf2", m: "#c8693f", M: "#e9a06a", n: "#8f4331", r: "#e0524f", p: "#f2a0a8", y: "#f0c15a", s: "#6d4636", b: "#6fc0e8" };
+    const petStamps = new Map();
+    function petStamp(name) {
+      if (!petStamps.has(name)) {
+        const rows = PET_STAMPS[name], c = document.createElement("canvas");
+        c.width = Math.max(...rows.map((r) => r.length)); c.height = rows.length;
+        const ctx = c.getContext("2d");
+        rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== ".") { ctx.fillStyle = PET_STAMP_COLORS[ch]; ctx.fillRect(x, y, 1, 1); } }));
+        petStamps.set(name, c);
+      }
+      return petStamps.get(name);
+    }
+    const petIcon = (name) => { const c = petStamp(name); return `<img src="${c.toDataURL()}" alt="" class="pt-icon" width="${c.width * 2}" height="${c.height * 2}">`; };
+
+    // ---- ペットの部屋（お世話の画面の上）。1ドット = 画面の 4px の canvas に、景色・ペット・食べ物を描く ----
+    const PET_VOICE = { cat: "にゃーん", dog: "わんっ！", rabbit: "ぷうぷう", bear: "がおー", slime: "ぷるぷる", dragon: "ぎゃおー！", dino: "がおがおー！" };
+    const ROOM_PX = 4, ROOM_H = 62, ROOM_FLOOR = 57; // 高さ（ドット）と、ペットの足もとの y
+    // 動き方：w 歩く・h はねる・f 浮く・それ以外は動かない
+    const petGait = (kind, n) => ({ cat: " hhww w", dog: " hwww w", rabbit: " hhhh  ", bear: " hhww w", slime: " hhhh  ", dragon: " hhww f", dino: "  wwwww" })[kind]?.[n] || " ";
+
+    // 景色（1枚の canvas）。空の色は時刻で、景色はペットの種類で変わる
+    function petScene(kind, stage, W) {
+      const { E, P, L } = PIX, G = 47, cx = W >> 1;
+      const hour = new Date().getHours();
+      const time = stage >= 8 ? "space" : hour < 5 || hour >= 19 ? "night" : hour < 10 ? "morning" : hour < 16 ? "day" : "evening";
+      const rnd = (i) => { const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); };
+      const layer = () => {
+        const c = document.createElement("canvas");
+        c.width = W; c.height = ROOM_H;
+        const ctx = c.getContext("2d");
+        const dot = (col, x, y, w = 1, h = 1) => { ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+        const fill = (col, ...shapes) => { ctx.fillStyle = col; for (let y = 0; y < ROOM_H; y++) for (let x = 0; x < W; x++) if (shapes.some((f) => f(x, y))) ctx.fillRect(x, y, 1, 1); };
+        return { c, ctx, dot, fill };
+      };
+      // 空：4色を市松もようでつなぐ
+      const sky = layer(), bands = { morning: ["#8ec7e8", "#b3dce8", "#efe3cb", "#f8d3ae"], day: ["#5fa8dc", "#83c1e6", "#afdaec", "#d6ede6"], evening: ["#5b4a86", "#a85d80", "#e58b6c", "#f6c584"], night: ["#141a3c", "#1c264f", "#2a3866", "#3c4d7e"], space: ["#0a0820", "#130f35", "#221850", "#362262"] }[time];
+      const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+      for (let y = 0; y < ROOM_H; y++) for (let x = 0; x < W; x++) {
+        const v = Math.min(2.99, (y / G) * 3), i = Math.floor(v), f = (v - i) * 1.6 - 0.3;
+        sky.dot(bands[f > (bayer[(y % 4) * 4 + (x % 4)] + 0.5) / 16 ? i + 1 : i], x, y);
+      }
+      if (time === "morning" || time === "day") { sky.fill("#fff6c9", E(W - 14, 11, 5.4)); sky.fill("#fffef0", E(W - 14, 11, 4.4)); }
+      if (time === "evening") { sky.fill("#ffd98a", E(14, 34, 8.4)); sky.fill("#ffeaa8", E(14, 34, 6.4)); }
+      if (time === "night") { sky.fill("#f4e6a8", E(W - 14, 11, 5.4)); sky.fill(bands[0], E(W - 11.4, 9.4, 4.4)); }
+      if (time === "space") {
+        sky.fill("#c85a86", E(W - 16, 14, 8.4)); sky.fill("#e58aa0", E(W - 18, 12, 5.4)); sky.fill("#8f3b74", P(W - 25, 17, W - 8, 15, W - 8, 17, W - 25, 19));
+        for (let i = -14; i <= 14; i++) if (Math.abs(i) > 6 || i % 2) sky.dot("#f0d58a", W - 16 + i, 15 - i * 0.3);
+        sky.fill("#5fb0c8", E(12, 22, 3.4)); sky.dot("#9ee0e8", 10, 20, 2, 1);
+      }
+      // 地面と遠くの景色
+      const land = layer(), { dot, fill } = land;
+      const grass = { cat: ["#b9cf86", "#93b36a", "#78985a"], dog: ["#b4d47a", "#8dba60", "#719c52"], rabbit: ["#c6d487", "#a3b968", "#869c56"], bear: ["#9dbb7a", "#76985f", "#5c7c50"], slime: ["#9cc7a0", "#74a488", "#587f70"], dragon: ["#cdb08a", "#aa8a68", "#8a6c54"], dino: ["#c9c27a", "#a5a05c", "#85824c"] };
+      const ground = time === "space" ? ["#a493c8", "#7e6ba6", "#635287"] : grass[kind] || grass.cat;
+      const ridge = (col, y0, amp, freq, ph) => fill(col, (x, y) => y > y0 - amp * Math.sin((x - cx) * freq + ph) - amp * 0.4 * Math.sin((x - cx) * freq * 2.3 + ph * 2));
+      const pine = (x, y, s, col, dark) => { fill("#6d4636", (a, b) => Math.abs(a - x) < 1 && b > y - 3 && b <= y); for (let j = 0; j < 3; j++) { fill(dark, P(x - s * (1 - j * 0.22), y - 2 - j * s * 0.8, x + 0.5, y - 2 - s * 1.3 - j * s * 0.8, x + s * (1 - j * 0.22) + 1, y - 2 - j * s * 0.8)); fill(col, P(x - s * (1 - j * 0.22), y - 2 - j * s * 0.8, x + 0.5, y - 2 - s * 1.3 - j * s * 0.8, x + s * 0.2, y - 2 - j * s * 0.8)); } };
+      if (time === "space") {
+        ridge("#544478", 44, 2, 0.09, 1);
+      } else if (kind === "dog") {
+        ridge("#9cc2a0", 34, 4, 0.06, 1); ridge("#86b188", 40, 2, 0.1, 3);
+        for (let x = (cx % 7) - 7; x < W; x += 7) { dot("#5f4034", x, 36, 6, 12); dot("#b98a5e", x + 1, 36, 4, 12); dot("#d3a878", x + 1, 36, 1, 12); dot("#5f4034", x + 1, 35, 4, 1); dot("#b98a5e", x + 2, 35, 2, 1); }
+        dot("#8a6347", 0, 41, W, 1);
+      } else if (kind === "cat") {
+        ridge("#a9bfae", 33, 3, 0.07, 2);
+        for (let x = (cx % 17) - 17, i = 0; x < W; x += 17, i++) { const h = 8 + Math.round(rnd(i) * 5), r = ["#b5654d", "#7a7f94", "#a9805a"][i % 3]; dot("#e7dcc2", x + 2, 44 - h, 13, h); dot("#cbbd9f", x + 11, 44 - h, 4, h); fill(r, P(x, 44 - h, x + 4, 38 - h, x + 13, 38 - h, x + 17, 44 - h)); dot("#5f6f8a", x + 5, 46 - h, 3, 3); }
+        dot("#cfc6b4", 0, 39, W, 9); dot("#efe8d8", 0, 38, W, 1); for (let y = 0; y < 3; y++) for (let x = (y % 2) * 4; x < W; x += 8) dot("#aaa08e", x, 40 + y * 3, 1, 2); for (let y = 0; y < 3; y++) dot("#b9af9d", 0, 42 + y * 3, W, 1);
+      } else if (kind === "rabbit") {
+        ridge("#b5c793", 35, 5, 0.05, 0.4); ridge("#9fb57c", 41, 3, 0.08, 2.2);
+        for (let i = 0; i < W / 2.4; i++) { const x = rnd(i) * W, h = 5 + rnd(i + 50) * 8; if (Math.abs(x - cx) < 14) continue; dot("#8c9a5c", x, G + 1 - h, 1, h); dot("#f1e3b4", x + 1, G - h - 2, 1, 4); dot("#d9c48a", x + 2, G - h - 1, 1, 3); }
+      } else if (kind === "bear") {
+        fill("#8296b0", P(cx - 40, G, cx - 12, 9, cx + 20, G)); fill("#6c80a0", P(cx - 12, 9, cx + 20, G, cx - 4, G)); fill("#f2f4f2", P(cx - 18, 17, cx - 12, 9, cx - 5, 17, cx - 9, 15, cx - 12, 19, cx - 15, 15.5)); fill("#98a9bd", P(cx + 2, G, cx + 28, 20, cx + 52, G));
+        for (let i = 0; i < W / 7; i++) pine(i * 7 + rnd(i) * 3, 44 + rnd(i + 9) * 2, 4 + rnd(i + 20) * 2, "#6f9c6a", "#4e7d58");
+        for (const x of [5, 16, W - 18, W - 6]) pine(x, 48, 7, "#5c8c58", "#3f6b4c");
+      } else if (kind === "slime") {
+        ridge("#7fa8a8", 32, 5, 0.06, 2); ridge("#66918c", 39, 3, 0.1, 0.5);
+        const shroom = (x, y, s, col) => { fill("#e9dcc6", (a, b) => Math.abs(a - x) < s * 0.35 && b > y - s * 1.2 && b <= y); fill("#c9b8a0", (a, b) => a - x >= 0 && a - x < s * 0.35 && b > y - s * 1.2 && b <= y); const cap = E(x, y - s * 1.1, s + 0.4, s * 0.9); fill(col, (a, b) => b <= y - s && cap(a, b)); dot("#f6ecd8", x - s * 0.5, y - s * 1.6, 2, 1); dot("#f6ecd8", x + s * 0.3, y - s * 1.4, 2, 2); };
+        shroom(8, 50, 8, "#c4574f"); shroom(19, 48, 4, "#c98a4b"); shroom(W - 10, 50, 9, "#8a6cae"); shroom(W - 24, 48, 4, "#c4574f");
+      } else if (kind === "dragon") {
+        fill("#a39bb0", P(cx - 50, G, cx - 34, 20, cx - 26, 27, cx - 18, 14, cx, G)); fill("#8d8399", P(cx - 18, 14, cx, G, cx - 12, G)); fill("#b7aebd", P(cx, G, cx + 20, 22, cx + 28, 28, cx + 38, 16, cx + 60, G)); fill("#9b91a6", P(cx + 38, 16, cx + 60, G, cx + 44, G));
+        dot("#6d6478", cx - 22, 8, 8, 9); fill("#6d6478", P(cx - 24, 8, cx - 18, 1, cx - 12, 8)); dot("#f0c15a", cx - 19, 11, 2, 3); dot("#6d6478", cx - 28, 14, 6, 12); dot("#6d6478", cx - 14, 13, 5, 10); for (let i = 0; i < 3; i++) { dot("#6d6478", cx - 28 + i * 2.4, 13, 1, 1); }
+        ridge("#9a8473", 43, 2, 0.2, 1);
+      } else if (kind === "dino") {
+        fill("#8b6f78", P(cx - 34, G, cx - 10, 12, cx - 2, 12, cx + 24, G)); fill("#755b68", P(cx - 3, 12, cx - 1, 12, cx + 24, G, cx + 4, G)); fill("#e2653f", P(cx - 10, 12, cx - 2, 12, cx - 3, 17, cx - 5, 14, cx - 7, 22, cx - 8, 15)); fill("#f7b24a", P(cx - 9, 12, cx - 3, 12, cx - 6, 15));
+        ridge("#93a068", 43, 2, 0.13, 1);
+        const fern = (x, y, s) => { for (let k = -3; k <= 3; k++) fill(k % 2 ? "#5f8a50" : "#7aa860", L(0.9, 0.5, x, y, x + k * s * 0.4, y - s * (1 - Math.abs(k) * 0.12), x + k * s * 0.75, y - s * (0.75 - Math.abs(k) * 0.16))); };
+        fern(7, 50, 11); fern(W - 9, 50, 13); fern(W - 24, 48, 7);
+      } else { ridge("#9cc2a0", 36, 4, 0.06, 1); }
+      dot(ground[1], 0, G, W, ROOM_H - G); dot(ground[0], 0, G, W, 1);
+      for (let i = 0; i < W * 0.9; i++) { const x = rnd(i + 100) * W, y = G + 2 + rnd(i + 300) * (ROOM_H - G - 2); if (time === "space") { if (i % 6 === 0) { fill(ground[2], E(x, y, 3.4, 1.4)); dot(ground[0], x - 2, y + 2, 5, 1); } } else if (i % 3) dot(ground[2], x, y, 2, 1); else { dot(ground[0], x, y, 1, 2); dot(ground[0], x + 2, y, 1, 2); } }
+      if (time !== "space" && !["dragon", "dino"].includes(kind)) for (let i = 0; i < 7; i++) { const x = rnd(i + 700) * W, y = G + 3 + rnd(i + 800) * 10; dot(["#f4efe0", "#e8a0a8", "#f0c96a"][i % 3], x, y, 2, 2); }
+      const tint = { evening: "rgba(150,50,80,.28)", night: "rgba(22,24,78,.55)", morning: "rgba(255,214,160,.12)" }[time];
+      if (tint) { land.ctx.globalCompositeOperation = "source-atop"; dot(tint, 0, 0, W, ROOM_H); }
+      sky.ctx.drawImage(land.c, 0, 0);
+      return { canvas: sky.c, sky: bands[0], dark: time === "night" || time === "space", cloudy: time !== "night" && time !== "space", land: land.c };
+    }
+
+    function petRoom(p) {
+      return `<button type="button" id="pet-room" class="pts block w-full mt-4" aria-label="${esc(p.name)}をなでる"><canvas aria-hidden="true"></canvas></button>`;
+    }
+    let petSayTimer = 0;
+    function petSay(text, time = 2400) {
+      const room = $("#pet-room");
+      if (!room) return;
+      room.querySelector(".pts-say")?.remove();
+      const el = document.createElement("span");
+      el.className = "pts-say";
+      el.textContent = text;
+      room.append(el);
+      clearTimeout(petSayTimer);
+      petSayTimer = setTimeout(() => el.remove(), time);
+    }
+    // お世話の画面を出したあとの動き。petFx：{ food: 食べ物の名前, evolved: 進化したか, from: 前の段階, level: レベルが上がったか }（コインをあげたあと）
+    let petFx = null;
+    function startPetRoom(p) {
+      const room = $("#pet-room");
+      if (!room) return;
+      loadAppFont("dot");
+      const cv = room.querySelector("canvas"), ctx = cv.getContext("2d");
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const mood = petMood(p), weak = mood === "weak", pick = (list) => list[Math.floor(Math.random() * list.length)], rand = (a, b) => a + Math.random() * (b - a);
+      let stage = petStage(petLevel(p.exp)), n = Math.min(stage, 6), gait = weak ? " " : petGait(p.kind, n);
+      let W = 0, scene = null, x = 0, goal = 0, flip = false, hop = 0, jump = -1, w = 0, tick = 0, rest = 16, idle = 0, blink = 0;
+      let evo = null, food = null, joy = 0, eat = 0;
+      const parts = []; // { s: 絵の名前, x, y, vx, vy, life }
+      const fit = () => { const v = Math.max(60, Math.ceil(room.clientWidth / ROOM_PX)); if (v !== W) { W = v; cv.width = W; cv.height = ROOM_H; cv.style.width = `${W * ROOM_PX}px`; cv.style.height = `${ROOM_H * ROOM_PX}px`; scene = petScene(p.kind, stage, W); } };
+      const pop = (list, count) => { if (calm) return; const top = ROOM_FLOOR - (PET_H - petFrame(p.kind, p.hue, stage, mood).box[1]); for (let i = 0; i < count; i++) parts.push({ s: list[i % list.length], x: W / 2 + x + rand(-16, 12), y: top + rand(0, 16), vx: rand(-0.3, 0.3), vy: rand(-0.9, -0.5), life: Math.round(rand(8, 16)), wait: Math.floor(i / 2) }); };
+      const draw = () => {
+        fit();
+        ctx.drawImage(scene.canvas, 0, 0);
+        if (scene.dark) for (let i = 0; i < W / 4; i++) { const v = Math.sin(i * 78.233) * 43758.5; const r = v - Math.floor(v), sx = Math.floor(r * W), sy = Math.floor(((r * 977) % 1) * 36); if ((tick + i * 7) % 31 > 4) { ctx.fillStyle = i % 4 ? "#8f9ad0" : "#fffbe0"; ctx.fillRect(sx, sy, 1, 1); } }
+        else for (const [cx, cy, k] of [[0, 6, 1], [W * 0.62, 13, 0.7]]) {
+          const a = Math.floor((cx + (calm ? 0 : tick / 14) * k) % (W + 30)) - 24;
+          ctx.fillStyle = "rgba(255,253,242,.9)";
+          ctx.fillRect(a + 3, cy, Math.round(8 * k), 2); ctx.fillRect(a, cy + 2, Math.round(20 * k), 2); ctx.fillRect(a + 9, cy - 2, Math.round(6 * k), 4); ctx.fillRect(a - 3, cy + 4, Math.round(26 * k), 1);
+        }
+        if (scene.cloudy || scene.dark) ctx.drawImage(scene.land, 0, 0); // 星や雲は、山や地面のうしろ
+        if (p.kind === "dino" && stage < 8) for (let i = 0; i < 4; i++) { const a = ((calm ? 0 : tick / 10) + i * 4) % 16; ctx.fillStyle = `rgba(230,220,220,${0.6 - a / 30})`; ctx.fillRect(Math.round((W >> 1) - 7 + a * 0.6), Math.round(10 - a), 2 + (a >> 2), 2 + (a >> 2)); }
+        const t = calm || weak ? 0 : (tick >> 2) & 1;
+        const asleep = idle > 80 && scene.dark && mood === "happy" && stage > 0;
+        const eating = eat > 0 && (eat >> 1) & 1;
+        const look = weak ? "weak" : eating ? "eat" : joy > 0 ? "joy" : asleep || blink > 0 ? "blink" : "open";
+        const f = petFrame(p.kind, p.hue, evo ? evo.show : stage, mood, t, w, look);
+        const up = [0, 2, 5, 7, 8, 8, 7, 5, 2, 0][jump] || 0, lift = up + hop + (gait === "f" ? [0, 1, 2, 1][(tick >> 3) & 3] : 0);
+        const px = Math.round(W / 2 + x - PET_W / 2), py = ROOM_FLOOR - PET_H - lift;
+        // 影
+        const sw = f.box[4] - f.box[3] + 3 - lift, sx = Math.round(W / 2 + x + (flip ? -1 : 1) * ((f.box[3] + f.box[4] + 1) / 2 - PET_W / 2) - sw / 2);
+        ctx.fillStyle = "rgba(30,20,50,.28)"; ctx.fillRect(sx, ROOM_FLOOR, sw, 1); ctx.fillRect(sx + 2, ROOM_FLOOR + 1, sw - 4, 1);
+        ctx.save();
+        if (flip) { ctx.translate(px * 2 + PET_W, 0); ctx.scale(-1, 1); }
+        ctx.drawImage(f, px, py);
+        if (evo?.white) { // 進化中：白いシルエット
+          const c = document.createElement("canvas"); c.width = PET_W; c.height = PET_H;
+          const k = c.getContext("2d"); k.drawImage(f, 0, 0); k.globalCompositeOperation = "source-in"; k.fillStyle = "#fffdf2"; k.fillRect(0, 0, PET_W, PET_H);
+          ctx.restore(); ctx.fillStyle = "rgba(16,12,34,.72)"; ctx.fillRect(0, 0, W, ROOM_H); ctx.save();
+          ctx.drawImage(c, px, py);
+        }
+        ctx.restore();
+        if (food) { const c = petStamp(food.s), cut = Math.min(c.height - 1, Math.floor(food.bite) * 3), left = Math.round(W / 2 + x - PET_W / 2 + f.box[0] - c.width + 3); ctx.drawImage(c, 0, cut, c.width, c.height - cut, left, Math.round(food.y) + cut, c.width, c.height - cut); }
+        if (asleep && !calm && tick % 16 === 0) parts.push({ s: "z", x: W / 2 + x + rand(-2, 4), y: ROOM_FLOOR - (PET_H - f.box[1]) + 2, vx: 0.2, vy: -0.4, life: 20, wait: 0 });
+        if (weak && !calm && tick % 22 === 0) parts.push({ s: "drop", x: W / 2 + x + 8, y: ROOM_FLOOR - (PET_H - f.box[1]) + 2, vx: 0, vy: 0.4, life: 12, wait: 0 });
+        for (const a of parts) if (a.wait <= 0) ctx.drawImage(petStamp(a.s), Math.round(a.x), Math.round(a.y));
+      };
+      const step = () => {
+        tick++; idle++;
+        if (joy > 0) joy--;
+        if (eat > 0) { eat--; if (food) { food.bite += 0.22; if (eat === 0) food = null; } }
+        if (blink > 0) blink--; else if (Math.random() < 0.03) blink = 2;
+        if (jump >= 0 && ++jump > 9) jump = -1;
+        if (food && food.y < food.to) { food.y = Math.min(food.to, food.y + food.v); food.v += 0.6; if (food.y === food.to) eat = 14; }
+        for (const a of parts) { if (a.wait > 0) { a.wait--; continue; } a.x += a.vx; a.y += a.vy; a.life--; }
+        for (let i = parts.length - 1; i >= 0; i--) if (parts[i].life <= 0) parts.splice(i, 1);
+        // 歩きまわる
+        if (calm || !"wh".includes(gait) || gait === " ") return;
+        const busy = joy > 0 || eat > 0 || food || evo || jump >= 0 || (idle > 80 && scene?.dark);
+        if (busy) { w = 0; hop = 0; rest = Math.max(rest, 8); return; }
+        if (rest > 0) { w = 0; hop = 0; if (--rest === 0) { const f = petFrame(p.kind, p.hue, stage, mood), range = Math.max(0, W / 2 - (f.box[2] - f.box[0]) / 2 - 2); goal = Math.round(rand(-range, range)); if (Math.abs(goal - x) < 6) rest = 10; } return; }
+        const d = Math.sign(goal - x);
+        if (!d) { rest = Math.round(rand(14, 44)); w = 0; hop = 0; return; }
+        flip = d > 0;
+        if (gait === "w") { if (tick % 2 === 0) { x += d; w = (tick >> 2) & 1; } }
+        else { hop = [0, 2, 3, 2, 0, 0][tick % 6]; if (hop) x += d; }
+      };
+      const run = (fn) => { try { fn(); } catch (e) { console.warn(e); clearInterval(timer); } };
+      const timer = setInterval(() => { if (!cv.isConnected) { clearInterval(timer); return; } if (!document.hidden) run(() => { step(); draw(); }); }, 110);
+      run(draw);
+
+      // さわると喜ぶ
+      room.onclick = () => {
+        if (evo || food) return;
+        idle = 0; blink = 0;
+        if (stage === 0) { petSay(pick(["コンコン…", "もうすぐ うまれるよ", PET_VOICE[p.kind]])); jump = 0; return; }
+        if (weak) { petSay(pick(["もう うごけない…", "ごはん ください…"])); return; }
+        if (mood === "hungry") { petSay(pick(["おなか すいた…", "ごはん まだ？", "ぐうぅ〜…"])); jump = 0; return; }
+        if (Math.random() < 0.2) { flip = !flip; petSay(pick(["……。", "いま いそがしい", "なあに？"])); return; } // たまに、そっけない
+        jump = calm ? -1 : 0; joy = 14;
+        petSay(pick([PET_VOICE[p.kind], PET_VOICE[p.kind], "だいすき！", "もっと なでて！", "いいかんじ", "えへへ"]));
+        pop(["heart"], 4);
+      };
+
+      const fx = petFx;
+      petFx = null;
+      if (!fx) {
+        const h = new Date().getHours();
+        petSay(stage === 0 ? "コンコン…" : weak ? "ごはん ください…" : mood === "hungry" ? "おなか すいた…" : h < 5 ? "まだ おきてるの？" : h < 10 ? "おはよう！" : h < 18 ? PET_VOICE[p.kind] : "こんばんは！", 3000);
+        return;
+      }
+      room.closest(".modal-panel")?.scrollTo({ top: 0, behavior: "smooth" });
+      const here = (fn, time) => setTimeout(() => { if (room.isConnected) fn(); }, time);
+      const now = stage;
+      if (fx.evolved) { stage = fx.from; n = Math.min(stage, 6); } // 進化のところまでは、前の姿でいる
+      const c = petStamp(fx.food), to = ROOM_FLOOR - c.height + 1;
+      food = { s: fx.food, y: calm ? to - 1 : -c.height, to, v: 1, bite: 0 };
+      here(() => {
+        food = null; eat = 0;
+        const done = () => { joy = 22; jump = calm ? -1 : 0; pop(fx.level ? ["star", "heart"] : ["heart"], fx.evolved ? 16 : fx.level ? 9 : 5); petSay(fx.evolved ? "しんか した！" : fx.level ? "レベルアップ！" : "おいしい！", fx.evolved ? 3500 : 2400); };
+        if (!fx.evolved) { done(); return; }
+        const end = () => { evo = null; stage = now; n = Math.min(stage, 6); gait = weak ? " " : petGait(p.kind, n); x = 0; W = 0; done(); };
+        if (calm) { end(); return; }
+        // 前の姿と新しい姿の影が、だんだん速く入れかわる
+        x = 0; petSay("……！？", 2400);
+        let at = 0;
+        [380, 340, 300, 260, 220, 190, 160, 130, 110, 110, 110, 110, 110].forEach((ms, i) => { here(() => { evo = { white: true, show: i % 2 ? now : fx.from }; }, at); at += ms; });
+        here(end, at);
+      }, calm ? 600 : 2900);
+    }
 
     // プロフィールに出すペットのカード（own：自分のプロフィール編集画面。お世話の画面を開くボタンになる）
     function petCard(p, own) {
       const lv = petLevel(p.exp);
-      const inner = `${petArt(p, "w-16 h-16 shrink-0")}
+      const inner = `${petArt(p, "w-20 h-20 shrink-0")}
         <div class="min-w-0 flex-1 text-left">
           <div class="font-bold text-sm text-slate-900 truncate">${esc(p.name)}</div>
           <div class="text-xs font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[petStage(lv)][1]}</div>
@@ -31567,7 +32359,7 @@ draw();
         if (!slot.isConnected) return;
         slot.innerHTML = p ? petCard(p, true) : `
           <button type="button" data-action="open-pet" class="mt-4 w-full flex items-center gap-3 rounded-2xl border-2 border-dashed border-amber-300 px-3 py-2 hover:bg-amber-50 transition">
-            ${petSvg("cat", 48, 0, "", "w-14 h-14 shrink-0")}
+            ${petSprite("cat", 28, 0, "happy", "w-20 h-20 shrink-0")}
             <span class="flex-1 min-w-0 text-left"><span class="block font-bold text-sm text-slate-900">ペットを迎える</span><span class="block text-xs text-slate-500">${petCoins(PET_ADOPT)} コインで育てはじめよう</span></span>
           </button>`;
       }).catch((e) => { console.warn(e); if (slot.isConnected) slot.innerHTML = `<p class="mt-4 text-xs text-center text-slate-400">ペットを読み込めませんでした</p>`; });
@@ -31578,7 +32370,7 @@ draw();
     async function openPet() {
       if (!state.me) return;
       const me = state.me;
-      openModal(`${modalHead("ペット", "", `data-action="profile"`)}<div id="pet-body" class="px-6 pb-6"><p class="py-10 text-center text-sm text-slate-400">読み込み中…</p></div>`);
+      if (!$("#pet-body")) openModal(`${modalHead("ペット", "", `data-action="profile"`)}<div id="pet-body" class="px-6 pb-6"><p class="py-10 text-center text-sm text-slate-400">読み込み中…</p></div>`);
       const body = $("#pet-body");
       try {
         const p = await fetchPet(me.id);
@@ -31604,9 +32396,9 @@ draw();
         <span class="shrink-0 text-sm font-bold text-amber-700 tabular-nums">${petCoins(amount)}</span></button>`;
       body.innerHTML = `
         ${petCoinBar()}
-        <div class="mt-4 flex flex-col items-center text-center">
-          ${petArt(p, "w-40 h-40")}
-          <div class="mt-1 text-lg font-bold text-slate-900 break-words max-w-full">${esc(p.name)}</div>
+        ${petRoom(p)}
+        <div class="mt-2 flex flex-col items-center text-center">
+          <div class="text-lg font-bold text-slate-900 break-words max-w-full">${esc(p.name)}</div>
           <div class="text-sm font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[stage][1]}</div>
           <div class="text-xs text-slate-500 mt-0.5">${PET_MOODS[petMood(p)]}</div>
         </div>
@@ -31616,9 +32408,9 @@ draw();
           ${nextStage ? `<p class="text-xs text-center text-slate-500">Lv.${nextStage[0]} で「${nextStage[1]}」に進化します</p>` : ""}
         </div>
         <div class="mt-5 space-y-2">
-          ${feedBtn(petMeal(p.exp), "🍚 ごはん", "満腹になります。育つほど高くなります")}
-          ${feedBtn(Math.max(PET_MEAL_MIN, to - p.exp), "🍖 ごちそう", "レベルが1つ上がります")}
-          ${feedBtn(Math.max(PET_MEAL_MIN, petTotal(lv + 10) - p.exp), "🎂 フルコース", "レベルが10上がります")}
+          ${feedBtn(petMeal(p.exp), `${petIcon("rice")}ごはん`, "満腹になります。育つほど高くなります")}
+          ${feedBtn(Math.max(PET_MEAL_MIN, to - p.exp), `${petIcon("meat")}ごちそう`, "レベルが1つ上がります")}
+          ${feedBtn(Math.max(PET_MEAL_MIN, petTotal(lv + 10) - p.exp), `${petIcon("cake")}フルコース`, "レベルが10上がります")}
         </div>
         <form id="form-pet-feed" class="mt-4">
           <label class="label" for="pet-amount">コインの数を決めてあげる</label>
@@ -31633,6 +32425,7 @@ draw();
           <button type="button" data-action="pet-ranking" class="btn-secondary">ランキング</button>
         </div>
         <p class="mt-4 text-xs text-slate-400 text-center leading-relaxed">これまでに使ったコイン：${p.exp.toLocaleString()}<br>使ったコインは戻せません。お腹がすいてもレベルは下がりません</p>`;
+      startPetRoom(p);
     }
 
     // ペットを迎える（p が null）・名前や見た目を変える画面
@@ -31644,10 +32437,11 @@ draw();
       body.innerHTML = `
         ${petCoinBar()}
         <form id="form-pet" class="mt-4 space-y-4">
-          <div id="pet-preview" class="flex justify-center"></div>
-          ${p ? "" : `<p class="text-xs text-center text-slate-500">はじめはたまごです。コインをあげて育てると、この姿になります</p>`}
+          <div id="pet-preview" class="flex flex-col items-center"></div>
+          <div id="pet-growth" class="grid grid-cols-5 gap-1 rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-2"></div>
+          ${p ? "" : `<p class="text-xs text-center text-slate-500">はじめはたまごです。コインをあげて育てると、姿が変わっていきます</p>`}
           <div><span class="label">種類</span><div class="grid grid-cols-3 gap-2 mt-1">${PET_KINDS.map(([id, label]) => `
-            <label class="cursor-pointer"><input type="radio" name="kind" value="${id}" class="peer sr-only" ${id === kind ? "checked" : ""} /><span class="block rounded-xl ring-1 ring-slate-200 py-2 text-center text-sm font-semibold text-slate-600 peer-checked:bg-indigo-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400">${label}</span></label>`).join("")}</div></div>
+            <label class="cursor-pointer"><input type="radio" name="kind" value="${id}" class="peer sr-only" ${id === kind ? "checked" : ""} /><span class="flex flex-col items-center rounded-xl ring-1 ring-slate-200 py-2 text-center text-xs font-semibold text-slate-600 peer-checked:bg-indigo-50 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-checked:text-indigo-700 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400"><span data-pet-kind="${id}"></span>${label}</span></label>`).join("")}</div></div>
           <div><span class="label">色</span><div class="flex flex-wrap gap-2 mt-1">${PET_HUES.map(([v, label]) => `
             <label class="cursor-pointer" title="${label}"><input type="radio" name="hue" value="${v}" class="peer sr-only" aria-label="${label}" ${v === hue ? "checked" : ""} /><span class="block w-9 h-9 rounded-full ring-offset-2 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-focus-visible:ring-2" style="background:hsl(${v} 75% 70%)"></span></label>`).join("")}</div></div>
           <div><label class="label" for="pet-name">名前</label><input id="pet-name" name="name" class="input" maxlength="${PET_NAME_MAX}" value="${esc(p?.name || "")}" required /></div>
@@ -31657,7 +32451,12 @@ draw();
           ${p ? `<button type="button" data-action="open-pet" class="btn-secondary w-full">もどる</button>` : ""}
         </form>`;
       const form = $("#form-pet");
-      const preview = () => { const f = new FormData(form); $("#pet-preview").innerHTML = petSvg(f.get("kind"), f.get("hue"), stage, "happy", "w-32 h-32"); };
+      const preview = () => {
+        const f = new FormData(form), k = f.get("kind"), hu = f.get("hue");
+        $("#pet-preview").innerHTML = petSprite(k, hu, stage, "happy", "w-36 h-36");
+        $("#pet-growth").innerHTML = [0, 2, 3, 5, 6].map((st) => `<div class="flex flex-col items-center min-w-0">${petSprite(k, hu, st, "happy", "w-full max-w-[3.5rem] aspect-square pt-still")}<span class="text-[10px] font-semibold text-slate-500">${PET_STAGES[st][1]}</span></div>`).join("");
+        form.querySelectorAll("[data-pet-kind]").forEach((el) => { el.innerHTML = petSprite(el.dataset.petKind, hu, 3, "happy", "w-16 h-16 pt-still"); });
+      };
       form.addEventListener("change", preview);
       preview();
     }
@@ -31729,7 +32528,8 @@ draw();
         });
         if (state.me !== me) return;
         const a = petLevel(r.before.exp), b = petLevel(r.exp);
-        toast(petStage(b) > petStage(a) ? `🎉 「${PET_STAGES[petStage(b)][1]}」に進化しました！（Lv.${b}）` : b > a ? `⬆️ レベルが ${b} に上がりました！` : "おいしそうに食べています");
+        petFx = { food: b - a >= 10 ? "cake" : b > a ? "meat" : amount === petMeal(r.before.exp) ? "rice" : "cookie", level: b > a, evolved: petStage(b) > petStage(a), from: petStage(a) };
+        toast(petStage(b) > petStage(a) ? `🎉 「${PET_STAGES[petStage(b)][1]}」に進化しました！（Lv.${b}）` : b > a ? `⬆️ レベルが ${b} に上がりました！` : "コインをあげました");
       } catch (e) {
         console.error(e);
         if (state.me === me) toast(["Chatterコインが足りません", "これ以上コインをあげられません", "ペットがいません"].includes(e.message) ? e.message : "コインをあげられませんでした", "error");
@@ -31752,7 +32552,7 @@ draw();
         const list = snap.docs.map((d) => ({ id: d.id, p: d.data(), u: userOf(d.id) })).filter((x) => x.u && !x.u.deleted).slice(0, 20);
         html = `<h3 class="text-sm font-bold text-slate-800 mb-2">育成ランキング</h3><ol class="space-y-1">${list.map(({ id, p, u }, i) => {
           const lv = petLevel(p.exp);
-          return `<li class="flex items-center gap-3 rounded-xl px-2 py-1.5 ${id === state.me.id ? "bg-indigo-50" : ""}"><span class="w-6 text-center text-sm font-bold text-slate-500 tabular-nums">${i + 1}</span>${petArt(p, "w-10 h-10 shrink-0")}<div class="min-w-0 flex-1"><div class="text-sm font-semibold text-slate-800 truncate">${esc(p.name)}</div><div class="text-xs text-slate-500 truncate">${nameSpan(id, u.name || id)}</div></div><div class="text-xs font-bold text-amber-700 shrink-0">Lv.${lv}</div></li>`;
+          return `<li class="flex items-center gap-3 rounded-xl px-2 py-1.5 ${id === state.me.id ? "bg-indigo-50" : ""}"><span class="w-6 text-center text-sm font-bold text-slate-500 tabular-nums">${i + 1}</span>${petArt(p, "w-12 h-12 shrink-0 pt-still")}<div class="min-w-0 flex-1"><div class="text-sm font-semibold text-slate-800 truncate">${esc(p.name)}</div><div class="text-xs text-slate-500 truncate">${nameSpan(id, u.name || id)}</div></div><div class="text-xs font-bold text-amber-700 shrink-0">Lv.${lv}</div></li>`;
         }).join("")}</ol>`;
       } catch (e) {
         console.error(e);
