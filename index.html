@@ -309,6 +309,14 @@
     /* ゲーム・ショップのコインの欄：グラデーションの薄い色はダークモードで差し替わらないので、暗い色にする */
     /* ガチャの「激レア」の欄（グラデーションの背景は変数で切り替わらないので、ダークモード用の色を当てる） */
     html.dark .gacha-legends { background-image: linear-gradient(to bottom right, rgb(28 35 72), rgb(59 22 74), rgb(50 43 37)); --tw-ring-color: rgb(112 26 117); }
+    /* 管理者が非表示にした機能（users/{id}.hideFeatures）の入口。クラスは applyFeatures が html に付ける */
+    html.hide-games [data-action="tab"][data-tab="games"],
+    html.hide-shop [data-action="tab"][data-tab="shop"],
+    html.hide-shop [data-action="open-shop"],
+    html.hide-shop .ui-shop,
+    html.hide-coins [data-action="open-gacha"],
+    html.hide-coins #my-pet,
+    html.hide-coins .ui-coin { display: none !important; }
     html.dark .coin-bar { background-image: linear-gradient(to bottom right, rgb(50 43 37), rgb(49 29 50)); }
     /* ===== ショップ：名前の色（.nc + 商品 ID。ほかの人の画面にも出る。ライト・ダークで読みやすい色に分ける） ===== */
     .nc.nc-sakura { color: #db2777; } html.dark .nc.nc-sakura { color: #f9a8d4; }
@@ -767,7 +775,7 @@ const firebaseConfig = {
 
         <div class="px-4">
           <!-- 7つのタブが横に収まるよう、アイコンを文字の上に置く -->
-          <div class="grid grid-cols-7 gap-0.5 sm:gap-1 p-1 bg-slate-100 rounded-2xl" role="tablist">
+          <div id="main-tabs" class="grid grid-cols-7 gap-0.5 sm:gap-1 p-1 bg-slate-100 rounded-2xl" role="tablist">
             <button type="button" data-action="tab" data-tab="talk" class="tab-btn is-active flex-col gap-0.5 py-1.5 text-[11px] max-[359px]:text-[10px] sm:text-xs tracking-tight sm:tracking-normal whitespace-nowrap" role="tab">
               <span data-icon="chat" data-icon-class="w-4 h-4"></span>トーク
               <span id="unread-badge" class="absolute top-0.5 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center" hidden></span>
@@ -20841,7 +20849,7 @@ draw();
 
     async function enterApp(user) {
       state.uid = auth.currentUser.uid;
-      state.me = { id: user.id, name: user.name || user.id, icon: user.icon ?? null, restrictedUntil: user.restrictedUntil ?? null, plan: user.plan ?? null, badge: user.badge ?? null, frame: user.frame ?? null, header: user.header ?? null, crown: user.crown ?? null, chatBg: user.chatBg ?? null, deco: user.deco ?? null, decos: user.decos ?? null, nameColor: user.nameColor ?? null, sendFx: user.sendFx ?? null, bio: user.bio ?? null };
+      state.me = { id: user.id, name: user.name || user.id, icon: user.icon ?? null, restrictedUntil: user.restrictedUntil ?? null, plan: user.plan ?? null, badge: user.badge ?? null, frame: user.frame ?? null, header: user.header ?? null, crown: user.crown ?? null, chatBg: user.chatBg ?? null, deco: user.deco ?? null, decos: user.decos ?? null, nameColor: user.nameColor ?? null, sendFx: user.sendFx ?? null, bio: user.bio ?? null, hideFeatures: user.hideFeatures ?? null };
       document.querySelectorAll('#screen-login input[type="password"]').forEach((el) => { el.value = ""; });
       syncAppFont();
       readMap = store.json(`chatter:read:${user.id}`, {});
@@ -21401,7 +21409,7 @@ draw();
             return;
           }
           if (mine && mine.uid !== state.uid && !snap.metadata.fromCache) { signOutForReset(); return; } // 管理者がパスワードをリセットした
-          if (mine) { state.me.name = mine.name; state.me.icon = mine.icon ?? null; state.me.restrictedUntil = mine.restrictedUntil ?? null; state.me.plan = mine.plan ?? null; state.me.badge = mine.badge ?? null; state.me.frame = mine.frame ?? null; state.me.header = mine.header ?? null; state.me.crown = mine.crown ?? null; state.me.chatBg = mine.chatBg ?? null; state.me.deco = mine.deco ?? null; state.me.decos = mine.decos ?? null; state.me.nameColor = mine.nameColor ?? null; state.me.sendFx = mine.sendFx ?? null; state.me.bio = mine.bio ?? null; applyChatBg(); syncAppFont(); }
+          if (mine) { state.me.name = mine.name; state.me.icon = mine.icon ?? null; state.me.restrictedUntil = mine.restrictedUntil ?? null; state.me.plan = mine.plan ?? null; state.me.badge = mine.badge ?? null; state.me.frame = mine.frame ?? null; state.me.header = mine.header ?? null; state.me.crown = mine.crown ?? null; state.me.chatBg = mine.chatBg ?? null; state.me.deco = mine.deco ?? null; state.me.decos = mine.decos ?? null; state.me.nameColor = mine.nameColor ?? null; state.me.sendFx = mine.sendFx ?? null; state.me.bio = mine.bio ?? null; state.me.hideFeatures = mine.hideFeatures ?? null; applyChatBg(); syncAppFont(); }
           state.usersLoaded = true;
           applyRestriction();
           renderSidebar();
@@ -21409,6 +21417,7 @@ draw();
           renderRestrictList();
           renderResetList();
           renderAdminPlanList();
+          renderFeatureList();
           if (iconChanged && state.activeRoomId && state.messagesLoaded) renderMessages(); // 吹き出しの横のアイコンを更新
         },
         onListenError,
@@ -21673,8 +21682,33 @@ draw();
         ${extra}
       </div>`;
 
+    // ---- ユーザーごとの機能の表示・非表示（users/{id}.hideFeatures。管理者メニューの「機能の表示」で管理者だけが変える） ----
+    // 画面に出さないだけで、コインや持ち物などの記録はそのまま残る（表示に戻すと元どおり使える）。項目は firestore.rules と合わせる
+    const FEATURES = [
+      { id: "games", label: "ゲーム", emoji: "🎮" },
+      { id: "shop", label: "ショップ", emoji: "🛍️" },
+      { id: "coins", label: "コイン", emoji: "🪙" },
+    ];
+    const hidesFeature = (u, id) => Array.isArray(u?.hideFeatures) && u.hideFeatures.includes(id);
+    // 自分に表示するか。ショップはコインで買うものなので、コインが非表示ならショップも出さない
+    const featureOn = (id) => !hidesFeature(state.me, id) && !(id === "shop" && hidesFeature(state.me, "coins"));
+    let featuresShown = null; // 前回の表示（変わったときだけ、開いている画面を閉じる）
+    function applyFeatures() {
+      const on = Object.fromEntries(FEATURES.map((f) => [f.id, featureOn(f.id)]));
+      const key = `${state.me.id}:${JSON.stringify(on)}`;
+      if (!on.games && state.tab === "games" || !on.shop && state.tab === "shop") state.tab = "talk";
+      if (key === featuresShown) return;
+      featuresShown = key;
+      for (const f of FEATURES) document.documentElement.classList.toggle(`hide-${f.id}`, !on[f.id]);
+      $("#main-tabs").style.gridTemplateColumns = `repeat(${7 - !on.games - !on.shop}, minmax(0, 1fr))`;
+      // 開いている画面が非表示になったら閉じる
+      if ((!on.coins && (gachaView || $("#pet-body"))) || (!on.games && (rewardsOpen || achView))) closeModal();
+      if (state.activeGameId && (!on.games || (!on.coins && isCasino(state.activeGameId)))) exitGame();
+    }
+
     function renderSidebar() {
       if (!state.me) return;
+      applyFeatures();
       renderRewards();
       $("#me-avatar").innerHTML = avatar(state.me.id, state.me.name, "w-9 h-9 text-sm");
       $("#me-name").textContent = state.me.name;
@@ -22724,7 +22758,7 @@ draw();
             ${chip(null, "なし", true)}
             ${CHAT_BGS.map((b, i) => chip(b.id, b.label, i < unlocked)).join("")}
           </div>
-          <div class="flex items-center gap-2 px-1 mt-3">
+          <div class="${shopBgs.some((b) => ownsItem(b.id)) ? "" : "ui-shop "}flex items-center gap-2 px-1 mt-3">
             <span class="text-xs font-bold text-slate-700">🛍️ ショップの背景</span>
             <span class="text-xs text-slate-500">${shopBgs.filter((b) => ownsItem(b.id)).length}/${shopBgs.length} 購入済み</span>
             <button type="button" data-action="open-shop" data-kind="bg" class="ml-auto text-xs font-semibold text-indigo-600 hover:underline">ショップを開く</button>
@@ -23145,7 +23179,7 @@ draw();
       const me = state.me;
       try {
         await setDoc(doc(db, "users", me.id, "achievements", id), { at: serverTimestamp() });
-        if (state.me === me) toast(`🏅 実績「${a.name}」を解除しました！（${a.desc}）${a.game === ACH_CASINO ? ` 実績画面でメダル ${ACH_MEDALS}枚を受け取れます` : ""}${a.hidden ? ` 報酬として ${HIDDEN_ACH_COINS.toLocaleString()}コインを受け取ります` : ""}`);
+        if (state.me === me) toast(`🏅 実績「${a.name}」を解除しました！（${a.desc}）${a.game === ACH_CASINO && featureOn("coins") ? ` 実績画面でメダル ${ACH_MEDALS}枚を受け取れます` : ""}${a.hidden && featureOn("coins") ? ` 報酬として ${HIDDEN_ACH_COINS.toLocaleString()}コインを受け取ります` : ""}`);
       } catch (e) {
         console.error(e);
       } finally {
@@ -23156,7 +23190,7 @@ draw();
     // 実績の一覧（ゲームごと）
     let achView = null; // { gameId }
     function openAchievements(gameId = state.activeGameId || GAMES[0].id) {
-      if (isCasino(gameId)) gameId = ACH_CASINO;
+      if (isCasino(gameId)) gameId = featureOn("coins") ? ACH_CASINO : GAMES[0].id;
       achView = { gameId: gameById(gameId) || gameId === ACH_SECRET || gameId === ACH_CASINO || gameId === WW_ID ? gameId : GAMES[0].id };
       openModal(`
         ${modalHead(`🏅 実績`, `解除した実績 <b id="ach-count"></b>`)}
@@ -23173,7 +23207,7 @@ draw();
       // ゲームごとのタブと、最後に「隠し」のタブ
       const inTab = (a, tab) => (tab === ACH_SECRET ? !!a.hidden : !a.hidden && a.game === tab);
       const unclaimed = unclaimedCasinoAchs(), paid = state.wallet?.achPaid || {};
-      tabs.innerHTML = [...GAMES, WW_GAME, { id: ACH_CASINO, emoji: "🎰" }, { id: ACH_SECRET, emoji: "✨" }].map((g) => {
+      tabs.innerHTML = [...GAMES, WW_GAME, ...(featureOn("coins") ? [{ id: ACH_CASINO, emoji: "🎰" }] : []), { id: ACH_SECRET, emoji: "✨" }].map((g) => {
         const all = ACHIEVEMENTS.filter((a) => inTab(a, g.id));
         const got = all.filter((a) => state.achievements.has(a.id)).length;
         const dot = g.id === ACH_CASINO && unclaimed.length ? `<span class="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500" aria-label="受け取れるメダルがあります"></span>` : "";
@@ -23232,7 +23266,7 @@ draw();
     // 同じ配布は端末ごとに一度だけ出す（localStorage に最後に見た配布の ID を残す）
     function showGrantNotice() {
       const g = state.wallet?.grant;
-      if (!g?.id || !state.me) return;
+      if (!g?.id || !state.me || !featureOn("coins")) return; // コインが非表示の間は出さない
       const key = `chatter-grant-seen:${state.me.id}`;
       if (localStorage.getItem(key) === g.id) return;
       localStorage.setItem(key, g.id);
@@ -23454,7 +23488,7 @@ draw();
         } finally {
           hidClaiming = false;
         }
-        if (got && state.me === me) toast(`✨ 隠し実績 ${got}件の報酬として、${(got * HIDDEN_ACH_COINS).toLocaleString()}コインを受け取りました`);
+        if (got && state.me === me && featureOn("coins")) toast(`✨ 隠し実績 ${got}件の報酬として、${(got * HIDDEN_ACH_COINS).toLocaleString()}コインを受け取りました`);
       })();
     }
     // 1回に借りられる枚数（ゲームの「メダルを借りる」の選択肢。firestore.rules は 50 枚単位・1000 枚までを認める）
@@ -24005,6 +24039,7 @@ draw();
     // ============================================================
     let gachaView = null; // { tab: "gacha" | "collection", results: [{ id, isNew }] | null, busy }
     function openGacha(tab = "gacha") {
+      if (!featureOn("coins")) return;
       gachaView = { tab, results: null, busy: false };
       openModal(`
         ${modalHead("🎰 ガチャを引く！", "Chatterコインで、アイコンに付けるデコレーションを集めよう")}
@@ -24425,6 +24460,7 @@ draw();
     // ---- ショップの画面（ショップのタブ） ----
     let shopKind = "name";
     function openShop(kind) {
+      if (!featureOn("shop")) return;
       if (SHOP_KIND_BY_ID[kind]) shopKind = kind;
       closeModal();
       // スマホでトーク・ゲームを開いているときは、一覧の画面に戻る
@@ -24568,6 +24604,9 @@ draw();
 
     // ゲーム一覧の上：コインの数と「特典をゲット！」「ガチャを引く！」
     function renderCoinBar() {
+      // コインが非表示のときは、特典（ゲームの得点で手に入る）だけ出す
+      if (!featureOn("coins")) return `
+        <div class="mx-2 mb-3"><button type="button" data-action="open-rewards" class="w-full btn-chip justify-center py-2.5 text-sm text-white bg-gradient-to-r from-amber-400 to-orange-500 shadow-md shadow-orange-500/20 hover:brightness-110">🎁 特典をゲット！</button></div>`;
       return `
         <div class="coin-bar mx-2 mb-3 p-3 rounded-2xl bg-gradient-to-br from-amber-50 to-rose-50 ring-1 ring-amber-200">
           <div class="flex items-center gap-2 px-1">
@@ -24616,7 +24655,7 @@ draw();
                 <div class="text-xs text-slate-500 truncate">${esc(g.desc)}</div>
                 <div class="text-xs text-slate-400 truncate mt-0.5">${record}</div>
                 ${goal ? `<div class="text-[11px] text-amber-700 truncate">${goal}</div>` : ""}
-                <div class="text-[11px] text-slate-400 truncate">🪙 ${g.coinUnit.toLocaleString()}点ごとに Chatterコイン ${COIN_PER_STEP}枚</div>
+                <div class="ui-coin text-[11px] text-slate-400 truncate">🪙 ${g.coinUnit.toLocaleString()}点ごとに Chatterコイン ${COIN_PER_STEP}枚</div>
               </div>
               <span class="w-9 h-9 shrink-0 rounded-full grid place-items-center text-slate-300 group-hover:text-indigo-500 group-hover:bg-indigo-50 transition">${icon("chevron", "w-5 h-5")}</span>
             </button>`;
@@ -24641,7 +24680,7 @@ draw();
               ${mine ? `<span class="shrink-0 px-1.5 py-px rounded-md bg-rose-50 text-rose-600 text-[10px] font-semibold">参加中</span>` : ""}</div>
             <div class="text-xs text-slate-500 truncate">${esc(WW_GAME.desc)}</div>
             <div class="text-xs ${mine ? "text-indigo-600 font-medium" : "text-slate-400"} truncate mt-0.5">${status}</div>
-            <div class="text-[11px] text-slate-400 truncate">🪙 勝ち ${WW_COIN_WIN.toLocaleString()} ・ 負け ${WW_COIN_LOSE} コイン（1日${WW_DAILY}回まで）・ 4〜12人</div>
+            <div class="ui-coin text-[11px] text-slate-400 truncate">🪙 勝ち ${WW_COIN_WIN.toLocaleString()} ・ 負け ${WW_COIN_LOSE} コイン（1日${WW_DAILY}回まで）・ 4〜12人</div>
           </div>
           <span class="w-9 h-9 shrink-0 rounded-full grid place-items-center text-slate-300 group-hover:text-indigo-500 group-hover:bg-indigo-50 transition">${icon("chevron", "w-5 h-5")}</span>
         </button>`;
@@ -24649,6 +24688,7 @@ draw();
 
     // ゲーム一覧の下：コインで遊ぶゲーム（カジノ。メダルは共通）
     function renderCasinoRows() {
+      if (!featureOn("coins")) return "";
       const medals = slotMedals();
       return `
         <p class="px-3 pt-4 text-xs font-medium text-slate-400">Chatterコインで遊ぶ${adminSettings.slotOn ? "" : `<span class="ml-1.5 px-1.5 py-px rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold">お休み中</span>`}</p>
@@ -24906,7 +24946,7 @@ draw();
         ${modalHead("ヘッダーを選ぶ", "ショップで買ったヘッダーと、ゲームの得点の合計に応じて使えるようになるゲームごとの限定ヘッダーから選べます。ヘッダーはプロフィールと、ほかの人が見るユーザー情報に表示されます。")}
         <div class="px-6 pb-6 space-y-4">
           <button type="button" data-action="set-header" data-header="" class="w-full text-left rounded-2xl px-4 py-3 text-sm font-semibold transition ${cur ? "ring-1 ring-slate-200 hover:bg-slate-50 text-slate-700" : "ring-2 ring-indigo-500 bg-indigo-50 text-indigo-700"}" aria-pressed="${!cur}">ヘッダーなし</button>
-          <div>
+          <div class="${SHOP_HEADERS.some((h) => ownsItem(h.id)) ? "" : "ui-shop"}">
             <div class="flex items-center gap-2 mb-2">
               <span class="w-7 h-7 shrink-0 rounded-lg bg-gradient-to-br from-rose-400 to-amber-400 grid place-items-center text-base" aria-hidden="true">🛍️</span>
               <span class="text-sm font-bold text-slate-800">ショップのヘッダー</span>
@@ -25680,6 +25720,7 @@ draw();
     }
 
     function openGame(id) {
+      if (!featureOn("games") || (isCasino(id) && !featureOn("coins"))) return;
       if (id === WW_ID) { openWerewolf(); return; }
       const g = playableById(id);
       const src = document.getElementById(`game-src-${id}`);
@@ -25864,7 +25905,7 @@ draw();
         if (state.me !== me) return;
         // 遊んだ回数の実績
         ACHIEVEMENTS.filter((a) => a.game === gameId && a.plays && plays >= a.plays).forEach((a) => unlockAchievement(gameId, a.id));
-        if (coins > 0) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（${gameById(gameId).coinUnit.toLocaleString()}点ごとに${COIN_PER_STEP}枚）`);
+        if (coins > 0 && featureOn("coins")) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（${gameById(gameId).coinUnit.toLocaleString()}点ごとに${COIN_PER_STEP}枚）`);
         // 新しく獲得したアイコンの枠・限定ヘッダー
         const stats = new Map(state.gameStats);
         stats.set(gameId, { ...stats.get(gameId), best: Math.max(stats.get(gameId)?.best ?? 0, score), total });
@@ -26374,7 +26415,7 @@ draw();
       if (score <= 0 || !state.me) return;
       const me = state.me;
       saveHiddenGame(RUNNER_ID, score, runnerCoins(score))
-        .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（障害物 ${Math.min(score, RUNNER_MAX)} 個 × ${RUNNER_COIN.toLocaleString()}枚）`); })
+        .then((coins) => { if (coins > 0 && state.me === me && featureOn("coins")) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！（障害物 ${Math.min(score, RUNNER_MAX)} 個 × ${RUNNER_COIN.toLocaleString()}枚）`); })
         .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
     }
 
@@ -26384,11 +26425,11 @@ draw();
         <div class="px-6 pb-6">
           <div class="flex items-center justify-between gap-2 text-xs text-slate-500 mb-2">
             <span>よけた数 <b id="runner-score" class="text-base text-slate-800 tabular-nums">0</b></span>
-            <span>🪙 <b id="runner-coins" class="text-amber-600 tabular-nums">0</b></span>
+            <span class="ui-coin">🪙 <b id="runner-coins" class="text-amber-600 tabular-nums">0</b></span>
             <span>ベスト <b id="runner-best" class="text-slate-700 tabular-nums">0</b></span>
           </div>
           <canvas id="runner-canvas" class="block w-full rounded-2xl ring-1 ring-slate-200 touch-none select-none cursor-pointer" style="aspect-ratio: 3 / 1" aria-label="Chatter ラン"></canvas>
-          <p class="mt-2 text-[11px] text-slate-400 text-center leading-relaxed">スペース・↑キー・タップでジャンプ（長押しで高く跳べます）<br />障害物を1つよけるごとに Chatterコイン ${RUNNER_COIN.toLocaleString()} 枚</p>
+          <p class="mt-2 text-[11px] text-slate-400 text-center leading-relaxed">スペース・↑キー・タップでジャンプ（長押しで高く跳べます）<span class="ui-coin"><br />障害物を1つよけるごとに Chatterコイン ${RUNNER_COIN.toLocaleString()} 枚</span></p>
           <button type="button" data-action="open-privacy" class="btn-secondary w-full mt-4">${icon("back", "w-4 h-4")}プライバシーポリシーに戻る</button>
         </div>`, () => { runnerGame?.stop(); runnerGame = null; }, { wide: "lg:max-w-2xl" });
       unlockAchievement("privacy", "privacy-runner"); // 隠し実績：見つけた
@@ -26782,7 +26823,7 @@ draw();
         if (got <= 0 || !state.me) return;
         const me = state.me, n = got;
         saveHiddenGame(LETTERS_ID, n, lettersCoins(n))
-          .then((coins) => { if (coins > 0 && state.me === me) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！`); })
+          .then((coins) => { if (coins > 0 && state.me === me && featureOn("coins")) toast(`🪙 Chatterコインを ${coins.toLocaleString()} 枚ゲット！`); })
           .catch((e) => { console.error(e); if (state.me === me) toast("記録できませんでした", "error"); });
       };
       const start = () => {
@@ -31880,14 +31921,16 @@ draw();
     }
     // 管理者の書き込み：admin/secret に今のパスワードのハッシュ（proof）を書いて、ルールでパスワードを確かめる。
     // 設定の変更は同じトランザクションで書く（トランザクションはこの端末のキャッシュに残らないので、ハッシュが端末に保存されない）
+    // features：機能の表示・非表示 { id, feature, hidden }（users/{id}.hideFeatures）
     // restrict：アカウントの制限 { id, until }（until が null なら解除）
     // reset：パスワードのリセット { id, hash }（uid を外し、リセットコードのハッシュを置く）
-    async function adminWrite(proof, { hash = proof, settings = null, restrict = null, reset = null } = {}) {
+    async function adminWrite(proof, { hash = proof, settings = null, restrict = null, reset = null, features = null } = {}) {
       try {
         await runTransaction(db, async (tx) => {
           tx.set(doc(db, "admin", "secret"), { hash, proof, at: serverTimestamp() });
           if (settings) tx.set(doc(db, "admin", "settings"), { ...settings, updatedAt: serverTimestamp() }, { merge: true });
           if (restrict) tx.update(doc(db, "users", restrict.id), { restrictedUntil: restrict.until ?? deleteField() });
+          if (features) tx.update(doc(db, "users", features.id), { hideFeatures: features.hidden ? arrayUnion(features.feature) : arrayRemove(features.feature) });
           if (reset) {
             tx.set(doc(db, "pwResets", reset.id), { hash: reset.hash, createdAt: serverTimestamp() });
             tx.update(doc(db, "users", reset.id), { uid: deleteField(), pwReset: true });
@@ -32000,6 +32043,7 @@ draw();
           </form>
           <div class="!mt-5 space-y-3 lg:space-y-0 lg:!mt-2 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-3">
             <button type="button" data-action="admin-restrict" class="btn-secondary w-full">${icon("alert", "w-5 h-5")}アカウントの制限</button>
+            <button type="button" data-action="admin-features" class="btn-secondary w-full">${icon("game", "w-5 h-5")}機能の表示（ゲーム・ショップ・コイン）</button>
             <button type="button" data-action="admin-reset" class="btn-secondary w-full">${icon("key", "w-5 h-5")}パスワードのリセット</button>
             <button type="button" data-action="admin-plans" class="btn-secondary w-full">${icon("gift", "w-5 h-5")}プランの加入状況</button>
             <button type="button" data-action="admin-grant" class="btn-secondary w-full">${icon("gift", "w-5 h-5")}コインを配る</button>
@@ -32347,6 +32391,66 @@ draw();
             <div class="text-xs text-slate-400 truncate">@${esc(u.id)}${isRestricted(u) ? ` ・ ${RESTRICTED_LABEL} あと${remainSpan(ms(u.restrictedUntil))}` : ""}</div>
           </div>
         </button>`).join("") || `<p class="text-sm text-slate-400 text-center py-6 col-span-full">${q ? "該当するユーザーはいません" : "他のユーザーはまだいません"}</p>`;
+    }
+
+    // 管理者メニュー：ユーザーごとの機能（ゲームタブ・ショップタブ・コイン）の表示・非表示
+    const featureSaving = new Set(); // 保存中の「ユーザーID/機能」
+    function openAdminFeatures() {
+      if (!isAdmin() || !adminKey) { openAdminUnlock(); return; }
+      openAdminModal(`
+        ${modalHead("機能の表示", "ユーザーごとに、ゲームタブ・ショップタブ・コインの表示を切り替えます。押すとすぐに反映されます。")}
+        <div class="px-6">
+          <p class="${adminNoteCls()} mb-3 text-xs text-slate-400 leading-relaxed">コインを非表示にすると、コインの残高・ガチャ・カジノ・ペット・銀行が隠れ、コインで買うショップも表示されなくなります（返していない借金があれば、返済の欄だけ残ります）。コインや持ち物は消えず、表示に戻すと元どおり使えます。</p>
+          <div class="relative">
+            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">${icon("search", "w-4 h-4")}</span>
+            <input id="af-search" type="search" class="input pl-10 py-2.5 bg-slate-50 border-transparent" placeholder="ユーザーを検索" autocomplete="off" />
+          </div>
+        </div>
+        <div id="af-list" class="${ADMIN_LIST_CLS}"></div>
+        <div class="px-6 pt-3 pb-6 lg:flex lg:justify-end">
+          <button type="button" data-action="admin-menu" class="btn-secondary w-full lg:w-48">戻る</button>
+        </div>`, ADMIN_LIST_WIDE);
+      renderFeatureList();
+    }
+    function renderFeatureList() {
+      const list = $("#af-list");
+      if (!list) return;
+      const q = $("#af-search").value.trim().toLowerCase();
+      const users = [...state.users.values()]
+        .filter((u) => !u.deleted && (!q || `${u.name} ${u.id}`.toLowerCase().includes(q)))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), "ja"));
+      const chip = (u, f) => {
+        const on = !hidesFeature(u, f.id);
+        const noCoins = f.id === "shop" && on && hidesFeature(u, "coins"); // コインが非表示なのでショップも出ない
+        return `<button type="button" data-action="admin-feature-toggle" data-id="${esc(u.id)}" data-feature="${f.id}" role="switch" aria-checked="${on}" aria-label="${esc(u.name)} さんの${f.label}の表示" ${noCoins ? `title="コインが非表示のため、ショップも表示されません"` : ""} ${featureSaving.has(`${u.id}/${f.id}`) ? "disabled" : ""}
+          class="flex-1 min-w-0 px-1 py-1.5 rounded-xl text-xs font-semibold ring-1 transition disabled:opacity-50 ${!on ? "bg-slate-100 ring-slate-200 text-slate-400" : noCoins ? "bg-white ring-slate-200 text-slate-500" : "bg-emerald-50 ring-emerald-200 text-emerald-700"}"><span class="block truncate">${f.emoji} ${f.label}</span><span class="block text-[11px] font-medium">${!on ? "非表示" : noCoins ? "非表示（コイン）" : "表示"}</span></button>`;
+      };
+      list.innerHTML = users.map((u) => `
+        <div class="px-3 py-2.5">
+          <div class="flex items-center gap-3">
+            ${withPresence(avatar(u.id, u.name, "w-9 h-9 text-sm"), isOnline(u))}
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-slate-800 truncate">${esc(u.name)}${u.id === state.me.id ? ` <span class="text-xs text-slate-400">(あなた)</span>` : ""}</div>
+              <div class="text-xs text-slate-400 truncate">@${esc(u.id)}</div>
+            </div>
+          </div>
+          <div class="flex gap-1.5 mt-2">${FEATURES.map((f) => chip(u, f)).join("")}</div>
+        </div>`).join("") || `<p class="text-sm text-slate-400 text-center py-6 col-span-full">該当するユーザーはいません</p>`;
+    }
+    async function toggleUserFeature(id, feature) {
+      const u = state.users.get(id), f = FEATURES.find((x) => x.id === feature);
+      const key = `${id}/${feature}`;
+      if (!isAdmin() || !adminKey || !u || u.deleted || !f || featureSaving.has(key)) return;
+      const hidden = !hidesFeature(u, feature);
+      featureSaving.add(key);
+      renderFeatureList();
+      try {
+        await adminWrite(adminKey, { features: { id, feature, hidden } });
+        toast(`${userName(id)} さんの${f.label}を${hidden ? "非表示" : "表示"}にしました`);
+      } finally {
+        featureSaving.delete(key);
+        renderFeatureList();
+      }
     }
 
     // 管理者メニュー：ユーザーごとのプラン（Chatter Plus / Pro / Max）の加入状況。見るだけ（変更は本人のプラン画面から）
@@ -32776,6 +32880,8 @@ draw();
             </div>
           </div>`;
       }
+      // コインが非表示でも、借金があれば返せるように上の欄は出す（期限を過ぎるとゲームが遊べなくなるため）
+      if (!featureOn("coins")) return "";
       const R = state.loanReq;
       const status = !R ? "" : R.status === "rejected"
         ? `<span class="shrink-0 px-1.5 py-px rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold">見送られました</span>`
@@ -34432,7 +34538,7 @@ draw();
         rankingCache.delete(WW_ID);
         if (state.me !== me) return;
         if (res) {
-          toast(res.coins ? `🪙 人狼のごほうび：Chatterコインを ${res.coins.toLocaleString()} 枚ゲット！（今日 ${res.n}/${WW_DAILY}回目）`
+          if (featureOn("coins")) toast(res.coins ? `🪙 人狼のごほうび：Chatterコインを ${res.coins.toLocaleString()} 枚ゲット！（今日 ${res.n}/${WW_DAILY}回目）`
             : !long ? "🐺 5分未満のゲームなので、コインはもらえません（記録は残ります）"
             : `🐺 今日のコインのごほうびは ${WW_DAILY}回 受け取り済みです（記録は残ります）`);
           wwStatsCache = res.stats;
@@ -34642,7 +34748,7 @@ draw();
               </div>
               <div class="mt-3 flex flex-wrap gap-2 text-xs">
                 <span class="px-2 py-1 rounded-lg" style="background:rgba(255,255,255,.12)">🎮 ${st ? `${st.plays}回遊んで${st.wins}勝` : "記録を読み込み中…"}</span>
-                <span class="px-2 py-1 rounded-lg" style="background:rgba(255,255,255,.12)">🪙 勝ち ${WW_COIN_WIN.toLocaleString()} ・ 負け ${WW_COIN_LOSE} コイン（今日 ${todayN}/${WW_DAILY}回）</span>
+                <span class="ui-coin px-2 py-1 rounded-lg" style="background:rgba(255,255,255,.12)">🪙 勝ち ${WW_COIN_WIN.toLocaleString()} ・ 負け ${WW_COIN_LOSE} コイン（今日 ${todayN}/${WW_DAILY}回）</span>
               </div>
               <div class="mt-4 grid grid-cols-2 gap-2">
                 <button type="button" data-action="ww-create" class="btn-chip justify-center py-2.5 text-sm hover:brightness-95 disabled:opacity-50" style="background:#fff;color:#0f172a" ${adminSettings.werewolfOn ? "" : "disabled"}>${icon("plus", "w-4 h-4")}部屋を作る</button>
@@ -34954,7 +35060,7 @@ draw();
           <div class="space-y-1.5">${Object.values(WW_ROLES).map((r) => `<div class="flex gap-2"><span class="text-xl leading-6">${r.emoji}</span><div><b>${r.name}</b><span class="text-xs ml-1 ${r.team === "wolf" ? "text-rose-600" : "text-emerald-700"}">${r.team === "wolf" ? "人狼の陣営" : "村人の陣営"}</span><br><span class="text-slate-500">${r.desc}</span></div></div>`).join("")}</div>
           <div class="p-3 rounded-2xl bg-slate-50"><b>目印</b><br>参加者の 🏷️ を押すと「占い師？」「人狼？」「白」などの目印を付けられます（1人に${WW_MARK_MAX}つまで）。推理の整理用で、<b>あなたの画面にだけ</b>表示されます。</div>
           <div class="p-3 rounded-2xl bg-slate-50"><b>チャット</b><br>「村」は生きている人が昼に話す場所、「人狼」は夜に人狼どうしで相談する場所、「霊界」は死んだ人と観戦者が話す場所です。死んだ人は全員の役職が見えます。処刑された人の役職は、霊媒師にしか分かりません。</div>
-          <div class="p-3 rounded-2xl bg-amber-50"><b>ごほうび</b><br>5分以上続いたゲームが終わると、勝てば ${WW_COIN_WIN.toLocaleString()}コイン、負けても ${WW_COIN_LOSE}コイン（1日${WW_DAILY}回まで）。勝った回数はランキングに載ります。</div>
+          <div class="ui-coin p-3 rounded-2xl bg-amber-50"><b>ごほうび</b><br>5分以上続いたゲームが終わると、勝てば ${WW_COIN_WIN.toLocaleString()}コイン、負けても ${WW_COIN_LOSE}コイン（1日${WW_DAILY}回まで）。勝った回数はランキングに載ります。</div>
           <div class="p-3 rounded-2xl bg-slate-50 text-xs text-slate-500">役職を配るのはホストのブラウザです。仕組みの上では、ホストが開発者ツールを使えば配役を見られます。</div>
         </div>`);
     }
@@ -35134,6 +35240,8 @@ draw();
       "admin-password": () => openAdminPassword(),
       "admin-restrict": () => openAdminRestrict(),
       "admin-plans": () => openAdminPlans(),
+      "admin-features": () => openAdminFeatures(),
+      "admin-feature-toggle": (el) => toggleUserFeature(el.dataset.id, el.dataset.feature),
       "admin-grant": () => openAdminGrant(),
       "admin-bank": () => openAdminBank(),
       "admin-bank-max": () => fillBankMax(),
@@ -35406,7 +35514,7 @@ draw();
       window.addEventListener("resize", () => closeStickerMenu());
 
       // グループ作成モーダル：メンバー検索・選択数
-      document.addEventListener("input", (e) => { if (e.target.id === "ar-search") renderRestrictList(); if (e.target.id === "ap-search") renderAdminPlanList(); });
+      document.addEventListener("input", (e) => { if (e.target.id === "ar-search") renderRestrictList(); if (e.target.id === "ap-search") renderAdminPlanList(); if (e.target.id === "af-search") renderFeatureList(); });
       document.addEventListener("input", (e) => { if (e.target.id === "apr-search") renderResetList(); });
       // オープンチャットを探す：名前・説明で絞り込む
       document.addEventListener("input", (e) => { if (e.target.id === "ob-search" && openBrowse) { openBrowse.q = e.target.value; renderOpenBrowse(); } });
