@@ -23840,6 +23840,7 @@ draw();
           claimHiddenAchRewards(); // 隠し実績の報酬（100,000コイン）を自動で受け取る
           if (state.tab === "games" || state.tab === "shop") renderSidebar();
           if (gachaView) renderGacha();
+          { const el = $("#pet-coins"); if (el) el.textContent = petCoins(walletCoins()); }
           sendSlotConfig();
           showGrantNotice();
           if (achView) renderAchievements(); // カジノの実績の報酬（受け取った・まだの表示）
@@ -31416,6 +31417,307 @@ draw();
         </div>`;
     };
 
+    // ============================================================
+    // ペット（pets/{ユーザーID} = { kind, hue, name, exp, fedAt, createdAt, updatedAt }。ログイン中のだれでも読める）
+    // exp：これまでに使ったコインの合計。コインを減らす書き込み（wallet/main の coins・pet）と同じ取引で増やす（firestore.rules の match /pets と合わせる）。
+    // レベルに上限はなく、次のレベルに必要なコインは 1 レベルごとに PET_GROWTH 倍になる。
+    // ごはん（満腹にする）の値段も exp に比例して上がる（PET_MEAL_DIV）。放っておくとお腹がすくだけで、レベルは下がらない
+    // ============================================================
+    const PET_ADOPT = 1000;       // 迎える値段
+    const PET_CHANGE = 10000;     // 種類・色を変える値段
+    const PET_BASE = 500;         // Lv.1 → 2 に必要なコイン
+    const PET_GROWTH = 1.15;
+    const PET_MEAL_MIN = 100;
+    const PET_MEAL_DIV = 200;     // ごはんの値段 = exp ÷ 200（最低 PET_MEAL_MIN）
+    const PET_FULL_MS = 48 * 3600e3; // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
+    const PET_NAME_MAX = 20;
+    const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"]];
+    const PET_HUES = [[0, "あか"], [28, "オレンジ"], [48, "きいろ"], [95, "きみどり"], [150, "みどり"], [190, "みずいろ"], [220, "あお"], [265, "むらさき"], [325, "ピンク"]];
+    const PET_STAGES = [[1, "たまご"], [5, "ベビー"], [15, "こども"], [30, "おとな"], [50, "ベテラン"], [75, "王さま"], [100, "伝説"], [150, "神さま"], [180, "宇宙の支配者"]];
+    // そのレベルになるのに必要な exp の合計
+    const petTotal = (lv) => Math.ceil(PET_BASE * (PET_GROWTH ** (lv - 1) - 1) / (PET_GROWTH - 1));
+    function petLevel(exp) {
+      let lv = 1;
+      while (petTotal(lv + 1) <= exp) lv++;
+      return lv;
+    }
+    const petStage = (lv) => PET_STAGES.findLastIndex(([need]) => lv >= need);
+    const petMeal = (exp) => Math.max(PET_MEAL_MIN, Math.ceil(exp / PET_MEAL_DIV));
+    const petFull = (p) => Math.max(0, Math.min(1, 1 - (Date.now() - ms(p.fedAt)) / PET_FULL_MS));
+    const petMood = (p) => { const f = petFull(p); return f > 0.5 ? "happy" : f > 0 ? "hungry" : "weak"; };
+    const PET_MOODS = { happy: "ごきげん", hungry: "おなかがすいた", weak: "ぐったりしている" };
+    const petRef = (id) => doc(db, "pets", id);
+    const petCoins = (n) => `🪙 ${n.toLocaleString()}`;
+
+    // ペットの絵（SVG）。stage：PET_STAGES の番号 / mood：happy・hungry・weak
+    function petSvg(kind, hue, stage, mood = "happy", cls = "w-32 h-32") {
+      const h = Number(hue) || 0;
+      const sat = mood === "weak" ? 22 : 75;
+      const body = `hsl(${h} ${sat}% 70%)`, dark = `hsl(${h} ${sat * 0.6}% 42%)`, light = `hsl(${h} ${sat}% 92%)`;
+      const line = `stroke="${dark}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
+      const wrap = (inner) => `<svg viewBox="0 0 160 160" class="${cls}" aria-hidden="true">${inner}</svg>`;
+      const shadow = `<ellipse cx="80" cy="146" rx="42" ry="7" fill="rgba(15,23,42,.14)"/>`;
+      if (stage === 0) {
+        return wrap(`${shadow}<path d="M80 30C108 30 124 74 124 100a44 44 0 0 1-88 0C36 74 52 30 80 30Z" fill="${light}" ${line}/>
+          <circle cx="62" cy="76" r="9" fill="${body}"/><circle cx="98" cy="66" r="7" fill="${body}"/><circle cx="104" cy="104" r="11" fill="${body}"/><circle cx="66" cy="116" r="8" fill="${body}"/>
+          ${mood === "happy" ? `<path d="M44 92l10-7 8 9 10-9 8 8" fill="none" ${line}/>` : ""}`);
+      }
+      const ears = {
+        cat: `<path d="M44 66 40 30 70 48Z M116 66l4-36-30 18Z" fill="${body}" ${line}/><path d="M50 56l-3-14 12 7Z M110 56l3-14-12 7Z" fill="${light}"/>`,
+        dog: `<path d="M52 50C30 44 24 72 34 92c10 2 18-12 20-28Z M108 50c22-6 28 22 18 42-10 2-18-12-20-28Z" fill="${dark}" ${line}/>`,
+        rabbit: `<path d="M62 54C46 40 46 6 58 6s18 26 16 44Z M98 54c16-14 16-48 4-48S84 32 86 50Z" fill="${body}" ${line}/><path d="M62 42c-5-10-5-26-2-26s7 14 6 26Z M98 42c5-10 5-26 2-26s-7 14-6 26Z" fill="${light}"/>`,
+        bear: `<circle cx="50" cy="48" r="16" fill="${body}" ${line}/><circle cx="110" cy="48" r="16" fill="${body}" ${line}/><circle cx="50" cy="48" r="7" fill="${light}"/><circle cx="110" cy="48" r="7" fill="${light}"/>`,
+        slime: "",
+        dragon: `<path d="M56 50 46 22 72 42Z M104 50l10-28-26 20Z" fill="${light}" ${line}/><path d="M74 42l6-16 6 16Z" fill="${dark}"/><path d="M118 118c24 4 28-14 20-24l12-2" fill="none" ${line}/>`,
+      }[kind] || "";
+      const wings = stage >= 6 || kind === "dragon"
+        ? `<path d="M42 100C14 70 6 92 10 116c12-6 20 2 34 2Z M118 100c28-30 36-8 32 16-12-6-20 2-34 2Z" fill="${stage >= 6 ? "#fffbeb" : light}" ${line}/>` : "";
+      const torso = kind === "slime"
+        ? `<path d="M80 40c10 14 50 34 50 74 0 22-18 30-50 30s-50-8-50-30c0-40 40-60 50-74Z" fill="${body}" ${line}/><path d="M52 92c4-12 10-18 16-22" fill="none" stroke="${light}" stroke-width="6" stroke-linecap="round"/>`
+        : `<ellipse cx="60" cy="142" rx="13" ry="8" fill="${body}" ${line}/><ellipse cx="100" cy="142" rx="13" ry="8" fill="${body}" ${line}/><ellipse cx="80" cy="118" rx="36" ry="27" fill="${body}" ${line}/><ellipse cx="80" cy="123" rx="22" ry="18" fill="${light}"/><ellipse cx="80" cy="78" rx="46" ry="38" fill="${body}" ${line}/>`;
+      const y = kind === "slime" ? 18 : 0; // スライムは顔が低い
+      const eye = mood === "happy" ? `<circle cx="62" cy="76" r="6" fill="#1e293b"/><circle cx="98" cy="76" r="6" fill="#1e293b"/><circle cx="64" cy="74" r="2" fill="#fff"/><circle cx="100" cy="74" r="2" fill="#fff"/>`
+        : mood === "hungry" ? `<circle cx="62" cy="77" r="4" fill="#1e293b"/><circle cx="98" cy="77" r="4" fill="#1e293b"/><path d="M54 69l12-3M106 69l-12-3" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round"/>`
+          : `<path d="M55 78h13M92 78h13" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`;
+      const mouth = mood === "happy" ? `<path d="M72 89q4 5 8 0q4 5 8 0" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`
+        : mood === "hungry" ? `<ellipse cx="80" cy="93" rx="5" ry="4" fill="#1e293b"/><path d="M86 95c5 6 3 10 0 10s-4-4 0-10Z" fill="#7dd3fc"/>`
+          : `<path d="M72 96q8-8 16 0" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>`;
+      const cheeks = mood === "happy" ? `<circle cx="50" cy="88" r="6" fill="#fb7185" opacity=".5"/><circle cx="110" cy="88" r="6" fill="#fb7185" opacity=".5"/>` : "";
+      const whisk = kind === "cat" ? `<path d="M28 82l16 3M28 94l16-2M132 82l-16 3M132 94l-16-2" stroke="${dark}" stroke-width="2" stroke-linecap="round"/>` : "";
+      const face = `<g transform="translate(0 ${y})">${eye}${cheeks}${mouth}</g>${whisk}`;
+      const scarf = stage >= 3 ? `<path d="M50 108q30 14 60 0l2 9q-32 14-64 0Z M98 115l14 18-14 2Z" fill="${stage >= 4 ? "#6366f1" : "#f43f5e"}"/>` : "";
+      const crownY = kind === "slime" ? 24 : 14;
+      const crown = stage >= 5 ? `<path transform="translate(0 ${crownY})" d="M60 30 56 6l14 10L80 0l10 16L104 6l-4 24Z" fill="#fbbf24" stroke="#b45309" stroke-width="2.5" stroke-linejoin="round"/>` : "";
+      const halo = stage >= 7 ? `<ellipse cx="80" cy="9" rx="26" ry="6" fill="none" stroke="#fde047" stroke-width="4"/>` : "";
+      const star = (x, sy, s) => `<path transform="translate(${x} ${sy}) scale(${s})" d="M0-10 2.5-2.5 10 0 2.5 2.5 0 10-2.5 2.5-10 0-2.5-2.5Z" fill="#facc15"/>`;
+      const aura = stage >= 8 ? `<circle cx="80" cy="84" r="76" fill="#1e1b4b"/><circle cx="80" cy="84" r="76" fill="none" stroke="#a78bfa" stroke-width="3"/>${[[24, 60], [136, 50], [40, 130], [128, 126], [112, 22], [46, 24]].map(([x, sy]) => `<circle cx="${x}" cy="${sy}" r="2" fill="#fff"/>`).join("")}`
+        : stage >= 6 ? `<circle cx="80" cy="84" r="74" fill="#fde68a" opacity=".45"/>` : "";
+      const stars = stage >= 6 ? star(20, 44, 1) + star(140, 38, 0.8) + star(146, 128, 0.7) + star(14, 134, 0.8) : "";
+      const k = [0, 0.7, 0.85][stage] ?? 1; // 小さいうちは小さく描く
+      return wrap(`${aura}<g transform="translate(${80 - 80 * k} ${146 - 146 * k}) scale(${k})">${shadow}${wings}${ears}${torso}${scarf}${face}${crown}${halo}</g>${stars}`);
+    }
+    const petArt = (p, cls) => petSvg(p.kind, p.hue, petStage(petLevel(p.exp)), petMood(p), cls);
+
+    // プロフィールに出すペットのカード（own：自分のプロフィール編集画面。お世話の画面を開くボタンになる）
+    function petCard(p, own) {
+      const lv = petLevel(p.exp);
+      const inner = `${petArt(p, "w-16 h-16 shrink-0")}
+        <div class="min-w-0 flex-1 text-left">
+          <div class="font-bold text-sm text-slate-900 truncate">${esc(p.name)}</div>
+          <div class="text-xs font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[petStage(lv)][1]}</div>
+          <div class="text-xs text-slate-500">${PET_MOODS[petMood(p)]}</div>
+        </div>`;
+      const cls = "mt-4 w-full flex items-center gap-3 rounded-2xl bg-amber-50 ring-1 ring-amber-200 px-3 py-2";
+      return own
+        ? `<button type="button" data-action="open-pet" class="${cls} hover:brightness-95 transition">${inner}<span class="btn-chip shrink-0 text-xs bg-indigo-600 text-white">お世話する</span></button>`
+        : `<div class="${cls}">${inner}</div>`;
+    }
+    async function fetchPet(id) {
+      const snap = await getDoc(petRef(id));
+      return snap.exists() ? snap.data({ serverTimestamps: "estimate" }) : null;
+    }
+    // 自分のプロフィール編集画面のペットの欄
+    function loadProfilePet() {
+      const slot = $("#my-pet");
+      if (!slot) return;
+      fetchPet(state.me.id).then((p) => {
+        if (!slot.isConnected) return;
+        slot.innerHTML = p ? petCard(p, true) : `
+          <button type="button" data-action="open-pet" class="mt-4 w-full flex items-center gap-3 rounded-2xl border-2 border-dashed border-amber-300 px-3 py-2 hover:bg-amber-50 transition">
+            ${petSvg("cat", 48, 0, "", "w-14 h-14 shrink-0")}
+            <span class="flex-1 min-w-0 text-left"><span class="block font-bold text-sm text-slate-900">ペットを迎える</span><span class="block text-xs text-slate-500">${petCoins(PET_ADOPT)} コインで育てはじめよう</span></span>
+          </button>`;
+      }).catch((e) => { console.warn(e); if (slot.isConnected) slot.innerHTML = `<p class="mt-4 text-xs text-center text-slate-400">ペットを読み込めませんでした</p>`; });
+    }
+
+    // ---- ペットの画面（プロフィールから開く） ----
+    let petBusy = false;
+    async function openPet() {
+      if (!state.me) return;
+      const me = state.me;
+      openModal(`${modalHead("ペット", "", `data-action="profile"`)}<div id="pet-body" class="px-6 pb-6"><p class="py-10 text-center text-sm text-slate-400">読み込み中…</p></div>`);
+      const body = $("#pet-body");
+      try {
+        const p = await fetchPet(me.id);
+        if (!body.isConnected || state.me !== me) return;
+        if (p) renderPet(p); else renderPetForm(null);
+      } catch (e) {
+        console.error(e);
+        if (body.isConnected) body.innerHTML = `<p class="py-10 text-center text-sm text-slate-500">ペットを読み込めませんでした</p>`;
+      }
+    }
+    const petCoinBar = () => `<div class="flex items-center gap-2 rounded-xl bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-sm"><span class="text-slate-500">Chatterコイン</span><span id="pet-coins" class="ml-auto font-bold text-amber-700 tabular-nums">${petCoins(walletCoins())}</span></div>`;
+
+    function renderPet(p) {
+      const body = $("#pet-body");
+      if (!body) return;
+      const lv = petLevel(p.exp), stage = petStage(lv);
+      const from = petTotal(lv), to = petTotal(lv + 1);
+      const full = Math.round(petFull(p) * 100);
+      const nextStage = PET_STAGES[stage + 1];
+      const bar = (pct, color) => `<div class="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full ${color}" style="width:${pct}%"></div></div>`;
+      const feedBtn = (amount, title, sub) => `<button type="button" data-action="feed-pet" data-amount="${amount}" class="w-full flex items-center gap-3 rounded-2xl bg-white ring-1 ring-slate-200 px-4 py-2.5 text-left hover:bg-slate-50 transition">
+        <span class="flex-1 min-w-0"><span class="block text-sm font-semibold text-slate-800">${title}</span><span class="block text-xs text-slate-500">${sub}</span></span>
+        <span class="shrink-0 text-sm font-bold text-amber-700 tabular-nums">${petCoins(amount)}</span></button>`;
+      body.innerHTML = `
+        ${petCoinBar()}
+        <div class="mt-4 flex flex-col items-center text-center">
+          ${petArt(p, "w-40 h-40")}
+          <div class="mt-1 text-lg font-bold text-slate-900 break-words max-w-full">${esc(p.name)}</div>
+          <div class="text-sm font-semibold text-amber-700">Lv.${lv} ${PET_STAGES[stage][1]}</div>
+          <div class="text-xs text-slate-500 mt-0.5">${PET_MOODS[petMood(p)]}</div>
+        </div>
+        <div class="mt-4 space-y-3">
+          <div><div class="flex text-xs text-slate-500 mb-1"><span>次のレベルまで</span><span class="ml-auto tabular-nums">あと ${petCoins(to - p.exp)}</span></div>${bar(Math.floor((p.exp - from) / (to - from) * 100), "bg-indigo-500")}</div>
+          <div><div class="flex text-xs text-slate-500 mb-1"><span>満腹度</span><span class="ml-auto tabular-nums">${full}%</span></div>${bar(full, full > 50 ? "bg-emerald-500" : "bg-rose-500")}</div>
+          ${nextStage ? `<p class="text-xs text-center text-slate-500">Lv.${nextStage[0]} で「${nextStage[1]}」に進化します</p>` : ""}
+        </div>
+        <div class="mt-5 space-y-2">
+          ${feedBtn(petMeal(p.exp), "🍚 ごはん", "満腹になります。育つほど高くなります")}
+          ${feedBtn(Math.max(PET_MEAL_MIN, to - p.exp), "🍖 ごちそう", "レベルが1つ上がります")}
+          ${feedBtn(Math.max(PET_MEAL_MIN, petTotal(lv + 10) - p.exp), "🎂 フルコース", "レベルが10上がります")}
+        </div>
+        <form id="form-pet-feed" class="mt-4">
+          <label class="label" for="pet-amount">コインの数を決めてあげる</label>
+          <div class="flex gap-2">
+            <input id="pet-amount" name="amount" type="number" inputmode="numeric" class="input" min="${PET_MEAL_MIN}" step="1" placeholder="${PET_MEAL_MIN}以上" required />
+            <button type="submit" class="btn-primary shrink-0 px-5">あげる</button>
+          </div>
+          <p class="form-error mt-2" hidden></p>
+        </form>
+        <div class="mt-5 grid grid-cols-2 gap-2">
+          <button type="button" data-action="edit-pet" class="btn-secondary">名前・見た目</button>
+          <button type="button" data-action="pet-ranking" class="btn-secondary">ランキング</button>
+        </div>
+        <p class="mt-4 text-xs text-slate-400 text-center leading-relaxed">これまでに使ったコイン：${p.exp.toLocaleString()}<br>使ったコインは戻せません。お腹がすいてもレベルは下がりません</p>`;
+    }
+
+    // ペットを迎える（p が null）・名前や見た目を変える画面
+    function renderPetForm(p) {
+      const body = $("#pet-body");
+      if (!body) return;
+      const kind = p?.kind || "cat", hue = p?.hue ?? 28;
+      const stage = p ? petStage(petLevel(p.exp)) : 2;
+      body.innerHTML = `
+        ${petCoinBar()}
+        <form id="form-pet" class="mt-4 space-y-4">
+          <div id="pet-preview" class="flex justify-center"></div>
+          ${p ? "" : `<p class="text-xs text-center text-slate-500">はじめはたまごです。コインをあげて育てると、この姿になります</p>`}
+          <div><span class="label">種類</span><div class="grid grid-cols-3 gap-2 mt-1">${PET_KINDS.map(([id, label]) => `
+            <label class="cursor-pointer"><input type="radio" name="kind" value="${id}" class="peer sr-only" ${id === kind ? "checked" : ""} /><span class="block rounded-xl ring-1 ring-slate-200 py-2 text-center text-sm font-semibold text-slate-600 peer-checked:bg-indigo-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400">${label}</span></label>`).join("")}</div></div>
+          <div><span class="label">色</span><div class="flex flex-wrap gap-2 mt-1">${PET_HUES.map(([v, label]) => `
+            <label class="cursor-pointer" title="${label}"><input type="radio" name="hue" value="${v}" class="peer sr-only" aria-label="${label}" ${v === hue ? "checked" : ""} /><span class="block w-9 h-9 rounded-full ring-offset-2 peer-checked:ring-2 peer-checked:ring-indigo-500 peer-focus-visible:ring-2" style="background:hsl(${v} 75% 70%)"></span></label>`).join("")}</div></div>
+          <div><label class="label" for="pet-name">名前</label><input id="pet-name" name="name" class="input" maxlength="${PET_NAME_MAX}" value="${esc(p?.name || "")}" required /></div>
+          ${p ? `<p class="text-xs text-slate-500">名前の変更は無料です。種類か色を変えると ${petCoins(PET_CHANGE)} かかります（育ちにも加わります）</p>` : ""}
+          <p class="form-error" hidden></p>
+          <button type="submit" class="btn-primary w-full">${p ? "変更する" : `${petCoins(PET_ADOPT)} で迎える`}</button>
+          ${p ? `<button type="button" data-action="open-pet" class="btn-secondary w-full">もどる</button>` : ""}
+        </form>`;
+      const form = $("#form-pet");
+      const preview = () => { const f = new FormData(form); $("#pet-preview").innerHTML = petSvg(f.get("kind"), f.get("hue"), stage, "happy", "w-32 h-32"); };
+      form.addEventListener("change", preview);
+      preview();
+    }
+
+    // ペットにコインを使う取引。make(ペットの文書 か null, コインを使ったあとの exp) が、ペットの文書に書く項目を返す
+    async function spendOnPet(amount, make) {
+      const me = state.me;
+      return runTransaction(db, async (tx) => {
+        const wref = doc(db, "users", me.id, "wallet", "main");
+        const wsnap = await tx.get(wref);
+        const psnap = await tx.get(petRef(me.id));
+        const w = wsnap.exists() ? wsnap.data() : {};
+        const p = psnap.exists() ? psnap.data() : null;
+        const cost = typeof amount === "function" ? amount(p) : amount;
+        if ((w.coins || 0) < cost) throw new Error("Chatterコインが足りません");
+        const exp = cost ? (w.pet || 0) + cost : p.exp;
+        if (!Number.isSafeInteger(exp)) throw new Error("これ以上コインをあげられません");
+        const data = { ...make(p, cost), ...(cost ? { exp } : {}), updatedAt: serverTimestamp() };
+        if (cost) tx.update(wref, { coins: w.coins - cost, pet: exp, updatedAt: serverTimestamp() });
+        if (p) tx.update(petRef(me.id), data); else tx.set(petRef(me.id), data);
+        return { before: p, exp };
+      });
+    }
+
+    // 迎える・名前や見た目を変える
+    async function savePet(fd) {
+      const name = String(fd.get("name") ?? "").trim();
+      if (!name) throw new Error("名前を入力してください。");
+      if (name.length > PET_NAME_MAX) throw new Error(`名前は${PET_NAME_MAX}文字以内で入力してください。`);
+      const kind = String(fd.get("kind")), hue = Number(fd.get("hue"));
+      if (petBusy || !state.me || isRestricted(state.me)) return;
+      petBusy = true;
+      const me = state.me;
+      try {
+        const r = await spendOnPet(
+          (p) => (!p ? PET_ADOPT : p.kind === kind && p.hue === hue ? 0 : PET_CHANGE),
+          (p) => ({ name, kind, hue, ...(p ? {} : { fedAt: serverTimestamp(), createdAt: serverTimestamp() }) }));
+        if (state.me !== me) return;
+        toast(r.before ? "ペットを変更しました" : `「${name}」を迎えました！`);
+        if ($("#pet-body")) await openPet();
+      } catch (e) {
+        console.error(e);
+        throw new Error(e.message === "Chatterコインが足りません" ? "Chatterコインが足りません。" : "保存できませんでした。");
+      } finally { petBusy = false; }
+    }
+
+    // コインをあげる。多いとき（10万以上か、持っているコインの半分以上）は確かめる
+    async function feedPet(amount) {
+      if (petBusy || !state.me || isRestricted(state.me) || !state.walletLoaded) return;
+      const coins = walletCoins();
+      if (!Number.isSafeInteger(amount) || amount < PET_MEAL_MIN) { toast(`${PET_MEAL_MIN} コイン以上あげてください`, "error"); return; }
+      if (coins < amount) { toast("Chatterコインが足りません", "error"); return; }
+      petBusy = true;
+      const me = state.me;
+      let asked = false;
+      try {
+        if (amount >= 100000 || amount * 2 >= coins) {
+          asked = true;
+          const ok = await confirmDialog({
+            title: "コインをあげますか？",
+            message: `ペットに <b class="text-amber-700">${petCoins(amount)}</b> コインを使います。<br>コイン：${coins.toLocaleString()} → <b>${(coins - amount).toLocaleString()}</b><br><span class="text-xs text-slate-400">使ったコインは戻せません。</span>`,
+            ok: "あげる",
+          });
+          if (!ok) return;
+        }
+        const r = await spendOnPet(amount, (p, cost) => {
+          if (!p) throw new Error("ペットがいません");
+          return cost >= petMeal(p.exp) ? { fedAt: serverTimestamp() } : {};
+        });
+        if (state.me !== me) return;
+        const a = petLevel(r.before.exp), b = petLevel(r.exp);
+        toast(petStage(b) > petStage(a) ? `🎉 「${PET_STAGES[petStage(b)][1]}」に進化しました！（Lv.${b}）` : b > a ? `⬆️ レベルが ${b} に上がりました！` : "おいしそうに食べています");
+      } catch (e) {
+        console.error(e);
+        if (state.me === me) toast(["Chatterコインが足りません", "これ以上コインをあげられません", "ペットがいません"].includes(e.message) ? e.message : "コインをあげられませんでした", "error");
+      } finally {
+        petBusy = false;
+        // 確認の画面に置きかわっていれば閉じているので、お世話の画面を開き直す（ほかの画面を開いていたら何もしない）
+        if (state.me === me && ($("#pet-body") || (asked && $("#modal-root").hidden))) openPet();
+      }
+    }
+
+    // ランキング（使ったコインが多い順）
+    async function openPetRanking() {
+      const body = $("#pet-body");
+      if (!body) return;
+      body.innerHTML = `<p class="py-10 text-center text-sm text-slate-400">読み込み中…</p>`;
+      let html;
+      try {
+        const snap = await getDocs(query(collection(db, "pets"), orderBy("exp", "desc"), limit(30)));
+        const userOf = (id) => (id === state.me.id ? state.me : state.users.get(id));
+        const list = snap.docs.map((d) => ({ id: d.id, p: d.data(), u: userOf(d.id) })).filter((x) => x.u && !x.u.deleted).slice(0, 20);
+        html = `<h3 class="text-sm font-bold text-slate-800 mb-2">育成ランキング</h3><ol class="space-y-1">${list.map(({ id, p, u }, i) => {
+          const lv = petLevel(p.exp);
+          return `<li class="flex items-center gap-3 rounded-xl px-2 py-1.5 ${id === state.me.id ? "bg-indigo-50" : ""}"><span class="w-6 text-center text-sm font-bold text-slate-500 tabular-nums">${i + 1}</span>${petArt(p, "w-10 h-10 shrink-0")}<div class="min-w-0 flex-1"><div class="text-sm font-semibold text-slate-800 truncate">${esc(p.name)}</div><div class="text-xs text-slate-500 truncate">${nameSpan(id, u.name || id)}</div></div><div class="text-xs font-bold text-amber-700 shrink-0">Lv.${lv}</div></li>`;
+        }).join("")}</ol>`;
+      } catch (e) {
+        console.error(e);
+        html = `<p class="py-10 text-center text-sm text-slate-500">ランキングを読み込めませんでした</p>`;
+      }
+      if (body.isConnected) body.innerHTML = `${html}<button type="button" data-action="open-pet" class="btn-secondary w-full mt-4">もどる</button>`;
+    }
+
     function openProfile() {
       openModal(`
         ${modalHead("プロフィール")}
@@ -31430,6 +31732,7 @@ draw();
             <div class="mt-3 font-bold text-lg text-slate-900">${nameSpan(state.me.id, state.me.name)}${officialBadge(state.me.id, "w-5 h-5 inline-block align-[-0.2em] ml-1")}</div>
             <button type="button" data-action="open-shop" data-kind="name" class="mt-1 text-xs font-semibold text-indigo-600 hover:underline">🛍️ 名前の色をショップで選ぶ</button>
           </div>
+          <div id="my-pet"></div>
           <div class="mt-5 rounded-2xl bg-slate-50 ring-1 ring-slate-100 p-4">
             <div class="text-xs font-semibold text-slate-500">あなたのユーザーID</div>
             <div class="flex items-center gap-2 mt-1">
@@ -31462,6 +31765,7 @@ draw();
             ? `<p class="mt-3 py-2 text-center text-xs text-slate-400">管理者のアカウントは削除できません</p>`
             : `<button type="button" data-action="delete-account" class="w-full mt-3 py-2 text-sm text-slate-400 hover:text-rose-600 transition">アカウントを削除</button>`}
         </div>`);
+      loadProfilePet();
     }
 
     function openChangePassword() {
@@ -33255,11 +33559,16 @@ draw();
           <div class="text-sm text-slate-500">@${esc(id)}</div>
           <div class="text-xs mt-1 ${isOnline(u) ? "text-emerald-600" : "text-slate-400"}">${u.deleted ? "退会済み" : isRestricted(u) ? RESTRICTED_LABEL : isOnline(u) ? "オンライン" : `最終アクティブ ${esc(relTime(u.lastSeen))}`}</div>
           ${u.bio && !u.deleted ? `<p class="mt-4 text-sm text-slate-700 text-left whitespace-pre-wrap break-words rounded-2xl bg-slate-50 ring-1 ring-slate-100 px-4 py-3">${esc(u.bio)}</p>` : ""}
+          <div id="profile-pet"></div>
           <div id="profile-ach" class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-amber-50 ring-1 ring-amber-200 px-3 py-1 text-xs font-semibold text-amber-700">🏅 実績 …</div>
           ${canTalk ? `<button type="button" data-action="start-dm" data-id="${esc(id)}" class="btn-primary w-full mt-6">${icon("chat", "w-5 h-5")}トークする</button>` : ""}
           <button type="button" data-action="copy" data-copy="${esc(id)}" data-label="ユーザーIDをコピーしました" class="btn-secondary w-full ${canTalk ? "mt-3" : "mt-6"}">${icon("copy", "w-5 h-5")}ユーザーIDをコピー</button>
           ${room && canDeleteRoom(room) ? `<button type="button" data-action="delete-room" class="btn-danger-ghost w-full mt-3">${icon("trash", "w-5 h-5")}トークを削除</button>` : ""}
         </div>`, () => { profileViewId = null; });
+      if (!u.deleted) fetchPet(id).then((p) => {
+        const el = $("#profile-pet");
+        if (p && profileViewId === id && el) el.innerHTML = petCard(p, false);
+      }).catch((e) => console.warn(e));
       // 実績の数（実績はログイン中のだれでも読める）
       getDocs(collection(db, "users", id, "achievements")).then((snap) => {
         const el = $("#profile-ach");
@@ -34691,6 +35000,10 @@ draw();
       "open-rewards": () => openRewards(),
       "open-gacha": () => openGacha(),
       "open-shop": (el) => openShop(el.dataset.kind),
+      "open-pet": () => openPet(),
+      "feed-pet": (el) => feedPet(Number(el.dataset.amount)),
+      "edit-pet": async () => { const p = await fetchPet(state.me.id).catch((e) => { console.warn(e); return null; }); if (p) renderPetForm(p); },
+      "pet-ranking": () => openPetRanking(),
       "shop-kind": (el) => { if (SHOP_KIND_BY_ID[el.dataset.kind]) { shopKind = el.dataset.kind; renderSidebar(); } },
       "shop-buy": (el) => buyShopItem(el.dataset.id),
       "shop-equip": (el) => equipShopItem(el.dataset.id),
@@ -34905,6 +35218,8 @@ draw();
       "form-change-password": (fd) => changePassword(fd.get("current"), fd.get("password"), fd.get("password2")),
       "form-profile": (fd) => updateName(fd.get("name")),
       "form-bio": (fd) => updateBio(fd.get("bio")),
+      "form-pet": (fd) => savePet(fd),
+      "form-pet-feed": (fd) => feedPet(Number(fd.get("amount"))),
       "form-create-group": (fd) => createGroup(fd.get("name"), fd.getAll("members")),
       "form-board-create": (fd) => createBoard(fd.get("title"), fd.get("text"), fd.get("name")),
       "form-ww-create": (fd) => wwCreate(fd),
