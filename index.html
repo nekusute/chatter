@@ -31485,16 +31485,16 @@ draw();
     const PET_CHANGE = 10000;     // 種類・色を変える値段
     const PET_BASE = 500;         // Lv.1 → 2 に必要なコイン
     const PET_GROWTH = 1.15;
-    const PET_MEAL_MIN = 50, PET_MEAL_MAX = 10000;
-    const PET_MEAL_DIV = 400;     // ごはん1食の値段 = exp ÷ 400（PET_MEAL_MIN〜PET_MEAL_MAX）。1食で満腹度が半分回復する
+    const PET_MEAL_MIN = 100, PET_MEAL_MAX = 20000;
+    const PET_MEAL_DIV = 200;     // ごはん1食の値段 = exp ÷ 200（PET_MEAL_MIN〜PET_MEAL_MAX）。1食で満腹度が半分回復する
     const PET_GIVE_MIN = 100;     // コインをあげる最低の数（ごはん2食分以上なら満腹にもなる）
-    const PET_FULL_MS = 48 * 3600e3;  // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
-    const PET_FAT_MS = 32 * 3600e3;   // 太りすぎのとき（おなかが早くすく）
+    const PET_FULL_MS = 24 * 3600e3;  // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
+    const PET_FAT_MS = 16 * 3600e3;   // 太りすぎのとき（おなかが早くすく）
     const PET_LIMIT_MS = 48 * 3600e3; // 空腹になってから逃げだすまでの時間
     const PET_BACK_MIN = 1000, PET_BACK_MAX = 1000000, PET_BACK_DIV = 20; // 連れもどす値段 = exp ÷ 20（PET_BACK_MIN〜PET_BACK_MAX）
     const PET_STOCK_MAX = 60;     // 買いだめできる数
     const PET_HATE = 10;          // なつき度（0〜100。はじめは50）がこれより下なら、きらわれていて好物しか食べない
-    const PET_FAT = [40, 80];     // 体重（0〜100）がこれ以上で、ぽっちゃり・太りすぎ
+    const PET_FAT = [40, 95];     // 体重（0〜100）がこれ以上で、ぽっちゃり・太りすぎ
     const PET_NAME_MAX = 20;
     const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"], ["dino", "恐竜"], ["fish", "魚"], ["bird", "鳥"]];
     const PET_FOODS = [["rice", "おにぎり"], ["meat", "おにく"], ["fish", "おさかな"], ["carrot", "にんじん"], ["apple", "りんご"], ["honey", "はちみつ"], ["seed", "たね"], ["worm", "ミミズ"], ["chili", "とうがらし"]];
@@ -32775,7 +32775,7 @@ draw();
         ${petCoinBar()}
         <form id="form-pet-stock" class="mt-4 space-y-4">
           <div class="text-center"><h3 class="font-bold text-slate-900">「${esc(p.name)}」の買いだめ</h3>
-            <p class="mt-1 text-xs text-slate-500 leading-relaxed">満腹度が半分になるたびに、自動で1食たべます（1日に1食くらい）。アプリを開いていなくても食べます。</p></div>
+            <p class="mt-1 text-xs text-slate-500 leading-relaxed">満腹度が半分になるたびに、自動で1食たべます（1日に2食くらい）。アプリを開いていなくても食べます。</p></div>
           ${room > 0 ? `
           <div class="grid grid-cols-5 gap-1.5">${opt("", "おまかせ", petIcon("bento"))}${PET_FOODS.map(([id, label]) => opt(id, label, petIcon(id))).join("")}</div>
           <p id="pet-stock-note" class="text-xs text-center text-slate-500"></p>
