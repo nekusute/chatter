@@ -31537,7 +31537,7 @@ draw();
     // ============================================================
     // ペット（pets/{ID} = { kind, hue, name, exp, fedAt, love, fat, stock, eaten, createdAt, updatedAt }。ログイン中のだれでも読める）
     // ID：1匹目は飼い主のユーザーID、2匹目からは「ユーザーID.番号」（PET_SLOTS 匹まで）。
-    // exp：これまでに使ったコインの合計。コインを減らす書き込み（wallet/main の coins・pet・petId）と同じ取引で増やす（firestore.rules の match /pets と合わせる）。
+    // exp：育てるのに使ったコインの合計（ごはん代は入らない）。コインを減らす書き込み（wallet/main の coins・pet・petId）と同じ取引で増やす（firestore.rules の match /pets と合わせる）。
     // レベルに上限はなく、次のレベルに必要なコインは 1 レベルごとに PET_GROWTH 倍になる。ごはんの値段も exp に比例して上がる（PET_MEAL_DIV）。
     // 買いだめ（stock）を食べる・おなかがすく・逃げだすのは、その時刻に書き込むのではなく、読むたびに petNow が時刻から計算する。
     // （だから、飼い主がログインしていなくても進み、ほかの人からも同じように見える。結果は、飼い主が次に何かしたときに保存する）
@@ -32878,7 +32878,7 @@ draw();
     // 利用者にそのまま見せるエラー
     const petError = (msg) => Object.assign(new Error(msg), { pet: true });
     // ペットの文書（とコイン）を書きかえる取引。act(s) は、いまのようす s（petNow の結果。いなければ null）を書きかえて、
-    // { cost：使うコイン, fill：満腹にするか, set：ほかに書く項目 } を返す
+    // { cost：使うコイン, fill：満腹にするか, set：ほかに書く項目, grow：使ったコインを exp に足すか（ごはん代は足さない） } を返す
     async function petTx(id, act) {
       const me = state.me;
       return runTransaction(db, async (tx) => {
@@ -32888,9 +32888,9 @@ draw();
         const w = wsnap.exists() ? wsnap.data() : {};
         const p = psnap.exists() ? psnap.data() : null;
         const s = p ? petNow(p) : null;
-        const { cost = 0, fill = false, set = {} } = act(s);
+        const { cost = 0, fill = false, set = {}, grow = true } = act(s);
         if ((w.coins || 0) < cost) throw petError("Chatterコインが足りません");
-        const exp = (p?.exp || 0) + cost, total = (w.pet || 0) + cost;
+        const exp = (p?.exp || 0) + (grow ? cost : 0), total = (w.pet || 0) + cost;
         if (!Number.isSafeInteger(exp) || !Number.isSafeInteger(total)) throw petError("これ以上コインをあげられません");
         const ate = !!s && s.eaten !== (p.eaten ?? 0);
         // 前からいるペットには、ごはんをあげたときにはじめて love などを付ける（そこから、逃げだすことがあるようになる）
@@ -32898,7 +32898,7 @@ draw();
         const data = {
           ...(grown ? { love: s.love, fat: s.fat, stock: s.stock, eaten: s.eaten } : {}),
           ...(fill ? { fedAt: serverTimestamp() } : ate ? { fedAt: new Date(Math.round(s.fed)) } : {}),
-          ...set, ...(cost ? { exp } : {}), updatedAt: serverTimestamp(),
+          ...set, ...(cost && grow ? { exp } : {}), updatedAt: serverTimestamp(),
         };
         if (cost) tx.update(wref, { coins: w.coins - cost, pet: total, petId: id, updatedAt: serverTimestamp() });
         if (p) tx.update(petRef(id), data); else tx.set(petRef(id), data);
@@ -32983,7 +32983,7 @@ draw();
           if (i >= 0) s.stock.splice(i, 1);
           over = s.full > 0.9;
           petBite(s, food, Date.now());
-          return { cost: i >= 0 ? 0 : petMeal(s.exp) };
+          return { cost: i >= 0 ? 0 : petMeal(s.exp), grow: false }; // ごはんではレベルは上がらない
         });
         petAfter(p.id, r, food, { taste, over });
       });
@@ -33003,7 +33003,7 @@ draw();
           if (s.stock.length + count > PET_STOCK_MAX) throw petError("これ以上は買いだめできません");
           // おなかがすいていれば、買ったごはんをその場で食べる
           Object.assign(s, petNow({ ...s, stock: [...s.stock, ...list], updatedAt: new Date() }));
-          return { cost: count * petMeal(s.exp) };
+          return { cost: count * petMeal(s.exp), grow: false };
         });
         toast(`ごはんを ${count} 食、買いだめしました`);
       });
