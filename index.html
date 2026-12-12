@@ -15703,15 +15703,20 @@ draw();
   <section class="menu" id="menu">
     <div class="card">
       <h1>🀄 賭け麻雀</h1>
-      <p class="sub">4人打ち ・ 喰いタン後付けあり ・ 赤ドラ3枚</p>
+      <p class="sub" id="menuSub">4人打ち ・ 喰いタン後付けあり ・ 赤ドラ3枚</p>
+      <div class="seg" id="nSeg">
+        <button type="button" data-n="4">4人<small>ふつうの麻雀</small></button>
+        <button type="button" data-n="3">三麻<small>3人・チーなし</small></button>
+        <button type="button" data-n="2">2人<small>1対1・チーなし</small></button>
+      </div>
       <div class="seg" id="lenSeg">
         <button type="button" data-len="one">1局清算<small>1局ずつ精算</small></button>
-        <button type="button" data-len="east">東風戦<small>東1〜4局</small></button>
-        <button type="button" data-len="half">半荘戦<small>東南8局</small></button>
+        <button type="button" data-len="east">東風戦<small id="eastSmall">東1〜4局</small></button>
+        <button type="button" data-len="half">半荘戦<small id="halfSmall">東南8局</small></button>
       </div>
       <p class="rate" id="rateText"></p>
       <button class="big-btn" id="cpuBtn" type="button">CPUと打つ</button>
-      <div class="cpus"><span>🔥 攻めのタケシ</span><span>🛡️ 鉄壁のミドリ</span><span>📣 鳴きのゲン</span></div>
+      <div class="cpus" id="cpuList"><span>🔥 攻めのタケシ</span><span>🛡️ 鉄壁のミドリ</span><span>📣 鳴きのゲン</span></div>
       <p class="note" id="menuNote"></p>
     </div>
     <div class="card">
@@ -15762,6 +15767,9 @@ draw();
     <ul class="notes">
       <li>4人打ちのリーチ麻雀です。喰いタン・後付けあり、赤ドラは各色の5に1枚ずつ、裏ドラ・カンドラあり。ダブル役満はありません（役満が重なっても役満1つ分）。</li>
       <li>25000点持ち・30000点返し。ウマは 10-20（1位 +20・2位 +10・3位 −10・4位 −20）、オカ（+20）はトップへ。0点未満になったら終わり（トビ）、飛ばした人に +10000点のトビ賞。</li>
+      <li><b>三麻（3人）</b>：二萬〜八萬を抜いた108枚（萬子は一萬・九萬だけ。赤ドラは筒子・索子の2枚）。チーはできません。ドラ表示牌が一萬ならドラは九萬。35000点持ち・40000点返し、ウマは 1位 +15・2位 ±0・3位 −15、オカ（+15）はトップへ。ツモ和了は2人から受け取ります（いない北家の分は無し＝ツモ損）。東風戦は東1〜3局、半荘戦は東南6局。</li>
+      <li><b>2人麻雀</b>：三麻と同じ108枚で、チーなし。35000点持ち・40000点返し、ウマは 1位 +10・2位 −10、オカ（+10）はトップへ。ツモ和了はロンと同じ点を相手が払います。東風戦は東1〜2局、半荘戦は東南4局。</li>
+      <li>三麻・2人麻雀では、四風連打・四家立直の途中流局はありません。流局のノーテン罰符は、4人打ちと同じく合計 3000点を聴牌した人で分けます。</li>
       <li>1局清算は、毎局 25000点から始めて、その局の点の増減だけで精算します（ウマ・オカなし）。流局で残った立直棒は持ち主に戻ります。</li>
       <li>途中流局：九種九牌・四風連打・四家立直・四槓散了。流局のノーテン罰符は 3000点。</li>
       <li>メダルは「1000点 = レートの枚数」で動きます（レートは管理者が決めます）。局が終わるたびにその時点の点数で精算し、東風戦・半荘戦の終わりに順位ウマ・オカの分を足します。</li>
@@ -15791,7 +15799,8 @@ draw();
     const YAOCHU = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
     const GREEN = [19, 20, 21, 23, 25, 32];
     const WIND_NAMES = ['東', '南', '西', '北'];
-    const doraOf = (i) => (i < 27 ? Math.floor(i / 9) * 9 + ((i % 9) + 1) % 9 : i < 31 ? 27 + ((i - 27 + 1) % 4) : 31 + ((i - 31 + 1) % 3));
+    // sanma：三麻・2人麻雀（2〜8萬が無いので、1萬の次は9萬）
+    const doraOf = (i, sanma = false) => (sanma && i === 0 ? 8 : i < 27 ? Math.floor(i / 9) * 9 + ((i % 9) + 1) % 9 : i < 31 ? 27 + ((i - 27 + 1) % 4) : 31 + ((i - 31 + 1) % 3));
     const counts = (ids) => { const c = new Array(34).fill(0); for (const id of ids) c[T(id)]++; return c; };
     const ceil100 = (x) => Math.ceil(x / 100) * 100;
     const tileName = (t) => (t < 27 ? '一二三四五六七八九'[t % 9] + '萬筒索'[Math.floor(t / 9)] : '東南西北白發中'[t - 27]);
@@ -15904,9 +15913,9 @@ draw();
       const yakuhai = [31, 32, 33, ctx.seatWind, ctx.roundWind];
       // ドラ（役が無いときは数えない）
       let dora = 0, aka = 0, ura = 0;
-      for (const ind of ctx.doraInd) dora += allC[doraOf(ind)];
+      for (const ind of ctx.doraInd) dora += allC[doraOf(ind, ctx.sanma)];
       for (const id of all) if (isRed(id)) aka++;
-      if (ctx.riichi) for (const ind of ctx.uraInd) ura += allC[doraOf(ind)];
+      if (ctx.riichi) for (const ind of ctx.uraInd) ura += allC[doraOf(ind, ctx.sanma)];
       const situ = [];
       if (ctx.dbl) situ.push(['ダブル立直', 2]); else if (ctx.riichi) situ.push(['立直', 1]);
       if (ctx.ippatsu) situ.push(['一発', 1]);
@@ -16081,31 +16090,45 @@ draw();
     }
 
     // ---------- 局の進行 ----------
-    // G（対局）= { len: 'one'|'east'|'half', scores, round, kyoku, honba, kyotaku, start（起家）, hand: 局の状態, over, handNo }
+    // G（対局）= { len: 'one'|'east'|'half', n: 人数（4・3・2。無ければ 4）, scores, round, kyoku, honba, kyotaku, start（起家）, hand: 局の状態, over, handNo }
+    // 三麻（3人）・2人麻雀：2〜8萬を抜いた 108枚。チーなし。東風戦・半荘戦は1周が人数ぶんの局。
+    // 三麻はツモ損（いない北家の分はもらえない）。2人麻雀のツモは、ロンと同じ点を相手が払う
     const START = 25000, RETURN = 30000, UMA = [20, 10, -10, -20], OKA = 20, TOBI = 10000;
-    function newGame(len, rng = Math.random) {
-      const G = { len, scores: [START, START, START, START], round: 0, kyoku: 0, honba: 0, kyotaku: 0, start: Math.floor(rng() * 4), handNo: 0, over: false, hand: null, final: null };
+    const RULES = {
+      4: { start: 25000, ret: 30000, uma: [20, 10, -10, -20] },
+      3: { start: 35000, ret: 40000, uma: [15, 0, -15] },
+      2: { start: 35000, ret: 40000, uma: [10, -10] },
+    };
+    const NP = (G) => G.n || 4;
+    const ruleOf = (G) => RULES[NP(G)];
+    const okaOf = (G) => ((ruleOf(G).ret - ruleOf(G).start) * NP(G)) / 1000;
+    const seatList = (G) => [...Array(NP(G)).keys()];
+    const perSeat = (G, f) => seatList(G).map(f);
+    function newGame(len, n = 4, rng = Math.random) {
+      if (!RULES[n]) n = 4;
+      const G = { len, n, scores: Array(n).fill(RULES[n].start), round: 0, kyoku: 0, honba: 0, kyotaku: 0, start: Math.floor(rng() * n), handNo: 0, over: false, hand: null, final: null };
       startHand(G, rng);
       return G;
     }
-    const dealerOf = (G) => (G.start + G.kyoku) % 4;
-    const seatWindOf = (G, s) => 27 + ((s - dealerOf(G) + 4) % 4);
+    const dealerOf = (G) => (G.start + G.kyoku) % NP(G);
+    const seatWindOf = (G, s) => 27 + ((s - dealerOf(G) + NP(G)) % NP(G));
     const roundWindOf = (G) => 27 + G.round;
     function startHand(G, rng = Math.random) {
-      const ids = [...Array(136).keys()];
+      const n = NP(G);
+      const ids = [...Array(136).keys()].filter((id) => n === 4 || T(id) === 0 || T(id) >= 8);
       for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
       const dead = ids.splice(0, 14);
-      const hands = [[], [], [], []];
+      const hands = perSeat(G, () => []);
       const d = dealerOf(G);
-      for (let r = 0; r < 13; r++) for (let k = 0; k < 4; k++) hands[(d + k) % 4].push(ids.shift());
+      for (let r = 0; r < 13; r++) for (let k = 0; k < n; k++) hands[(d + k) % n].push(ids.shift());
       hands.forEach(sortHand);
       G.handNo++;
       G.hand = {
         no: G.handNo, wall: ids, dead, rin: 0, doraN: 1,
-        hands, melds: [[], [], [], []], river: [[], [], [], []],
-        riichi: [false, false, false, false], dbl: [false, false, false, false], ippatsu: [false, false, false, false],
-        riichiAt: [-1, -1, -1, -1], furiten: [false, false, false, false], rFuriten: [false, false, false, false],
-        kuikae: [[], [], [], []], discards: [0, 0, 0, 0], noCalls: true, kans: [], turn: d, draw: null, rinshan: false,
+        hands, melds: perSeat(G, () => []), river: perSeat(G, () => []),
+        riichi: perSeat(G, () => false), dbl: perSeat(G, () => false), ippatsu: perSeat(G, () => false),
+        riichiAt: perSeat(G, () => -1), furiten: perSeat(G, () => false), rFuriten: perSeat(G, () => false),
+        kuikae: perSeat(G, () => []), discards: perSeat(G, () => 0), noCalls: true, kans: [], turn: d, draw: null, rinshan: false,
         phase: 'turn', calls: null, last: null, pendingRiichi: -1, result: null, events: [],
       };
       drawTile(G, d, false);
@@ -16135,7 +16158,7 @@ draw();
         haitei: tsumo && !H.rinshan && H.wall.length === 0, houtei: !tsumo && !extra.chankan && H.wall.length === 0,
         rinshan: tsumo && H.rinshan, chankan: !!extra.chankan,
         tenhou: tsumo && first && s === dealerOf(G), chiihou: tsumo && first && s !== dealerOf(G),
-        doraInd: doraInds(H), uraInd: uraInds(H), dealer: s === dealerOf(G),
+        doraInd: doraInds(H), uraInd: uraInds(H), dealer: s === dealerOf(G), sanma: NP(G) < 4,
       };
     }
     const furitenOf = (H, s) => {
@@ -16174,7 +16197,7 @@ draw();
         }
         if (!H.riichi[s]) for (const m of H.melds[s]) if (m.k === 'pon' && c[T(m.ids[0])]) o.kakan.push(T(m.ids[0]));
       }
-      if (!H.riichi[s] && H.melds[s].every((m) => m.k === 'ankan') && G.scores[s] >= 1000 && H.wall.length >= 4) {
+      if (!H.riichi[s] && H.melds[s].every((m) => m.k === 'ankan') && G.scores[s] >= 1000 && H.wall.length >= NP(G)) {
         const seen = new Set();
         for (const id of o.discard) {
           if (seen.has(T(id))) continue;
@@ -16209,7 +16232,7 @@ draw();
           o.pon = sets;
         }
         if (same.length >= 3 && H.kans.length < 4) o.kan = true;
-        if ((from + 1) % 4 === s && t < 27) {
+        if (NP(G) === 4 && (from + 1) % 4 === s && t < 27) {
           const n = t % 9;
           const pick = (tt) => { const xs = hand.filter((x) => T(x) === tt); return xs.length ? [xs.find((x) => !isRed(x)) ?? xs[0], xs.find(isRed)] : null; };
           for (const [a, b] of [[-2, -1], [-1, 1], [1, 2]]) {
@@ -16262,7 +16285,7 @@ draw();
           const id = H.hands[s].find((x) => T(x) === a.tile);
           // 槍槓できる人がいれば、先に聞く
           const calls = {};
-          for (let k = 0; k < 4; k++) {
+          for (let k = 0; k < NP(G); k++) {
             if (k === s) continue;
             const co = callOptions(G, k, id, true);
             if (co && co.ron) calls[k] = { opts: { ron: true, pon: [], kan: false, chi: [] }, resp: null };
@@ -16315,7 +16338,7 @@ draw();
       H.events.push({ e: 'discard', s, id, riichi });
       // 待ちの牌が捨てられたら、ロンしなくてもフリテン
       const calls = {};
-      for (let k = 0; k < 4; k++) {
+      for (let k = 0; k < NP(G); k++) {
         if (k === s) continue;
         const co = callOptions(G, k, id);
         if (co) calls[k] = { opts: co, resp: null };
@@ -16327,26 +16350,27 @@ draw();
     function passed(G) {
       const H = G.hand;
       const { s, id } = H.last;
-      for (let k = 0; k < 4; k++) {
+      const four = NP(G) === 4;
+      for (let k = 0; k < NP(G); k++) {
         if (k === s) continue;
         if (tenpaiWaits(H, k).includes(T(id))) { H.furiten[k] = true; if (H.riichi[k]) H.rFuriten[k] = true; }
       }
       if (H.pendingRiichi === s) {
         G.scores[s] -= 1000; G.kyotaku++; H.pendingRiichi = -1;
-        if (H.riichi.every(Boolean)) { endAbort(G, '四家立直'); return; }
+        if (four && H.riichi.every(Boolean)) { endAbort(G, '四家立直'); return; }
       }
-      // 四風連打：最初の1巡で、4人が同じ風牌を捨てた
-      if (H.noCalls && H.discards.every((n) => n === 1) && T(id) >= 27 && T(id) <= 30 && H.river.every((r) => T(r[0].id) === T(id))) { endAbort(G, '四風連打'); return; }
+      // 四風連打：最初の1巡で、4人が同じ風牌を捨てた（4人打ちだけ）
+      if (four && H.noCalls && H.discards.every((n) => n === 1) && T(id) >= 27 && T(id) <= 30 && H.river.every((r) => T(r[0].id) === T(id))) { endAbort(G, '四風連打'); return; }
       // 四槓散了：4回目の槓（2人以上）のあとの捨て牌が通った
       if (H.kans.length >= 4 && new Set(H.kans).size > 1) { endAbort(G, '四槓散了'); return; }
       if (!H.wall.length) { endDraw(G); return; }
-      drawTile(G, (s + 1) % 4, false);
+      drawTile(G, (s + 1) % NP(G), false);
     }
     function resolveCalls(G) {
       const H = G.hand;
       const { s: from, id } = H.last;
       const entries = Object.entries(H.calls).map(([k, v]) => [Number(k), v.resp]);
-      const order = (k) => (k - from + 4) % 4;
+      const order = (k) => (k - from + NP(G)) % NP(G);
       const rons = entries.filter(([, r]) => r.t === 'ron').sort((a, b) => order(a[0]) - order(b[0]));
       // ロンを見逃した人は同巡内フリテン（立直中ならずっと）
       for (const [k, r] of entries) if (H.calls[k].opts.ron && r.t !== 'ron') { H.furiten[k] = true; if (H.riichi[k]) H.rFuriten[k] = true; }
@@ -16360,13 +16384,13 @@ draw();
       const chi = entries.find(([, r]) => r.t === 'chi');
       const take = big || chi;
       if (!take) { passed(G); return; }
-      for (let q = 0; q < 4; q++) if (q !== from && tenpaiWaits(H, q).includes(T(id))) { H.furiten[q] = true; if (H.riichi[q]) H.rFuriten[q] = true; }
+      for (let q = 0; q < NP(G); q++) if (q !== from && tenpaiWaits(H, q).includes(T(id))) { H.furiten[q] = true; if (H.riichi[q]) H.rFuriten[q] = true; }
       // 鳴きが入ったら、立直棒を出して、一発・最初の1巡は消える
       if (H.pendingRiichi === from) { G.scores[from] -= 1000; G.kyotaku++; H.pendingRiichi = -1; }
-      if (H.riichi.every(Boolean)) { endAbort(G, '四家立直'); return; }
+      if (NP(G) === 4 && H.riichi.every(Boolean)) { endAbort(G, '四家立直'); return; }
       const [k, r] = take;
       H.noCalls = false;
-      H.ippatsu = [false, false, false, false];
+      H.ippatsu = H.ippatsu.map(() => false);
       H.river[from][H.river[from].length - 1].called = true;
       let ids;
       if (r.t === 'kan') ids = H.hands[k].filter((x) => T(x) === T(id)).slice(0, 3);
@@ -16392,7 +16416,7 @@ draw();
       const H = G.hand;
       H.kans.push(s);
       H.noCalls = false;
-      H.ippatsu = [false, false, false, false];
+      H.ippatsu = H.ippatsu.map(() => false);
       if (H.doraN < 5) H.doraN++;
       H.events.push({ e: 'kan', s });
       drawTile(G, s, true);
@@ -16402,7 +16426,8 @@ draw();
     function endAgari(G, wins) {
       const H = G.hand;
       const d = dealerOf(G);
-      const deltas = [0, 0, 0, 0];
+      const N = NP(G);
+      const deltas = Array(N).fill(0);
       const res = [];
       wins.forEach((w, i) => {
         const ctx = agariCtx(G, w.s, w.id, w.tsumo, { chankan: w.chankan });
@@ -16410,8 +16435,13 @@ draw();
         const dealer = w.s === d;
         const honba = i === 0 ? G.honba : 0;
         let pay = 0;
-        if (w.tsumo) {
-          for (let k = 0; k < 4; k++) {
+        if (w.tsumo && N === 2) {
+          // 2人麻雀：ロンと同じ点を相手が払う
+          const k = 1 - w.s;
+          pay = ceil100(r.base * (dealer ? 6 : 4)) + honba * 300;
+          deltas[k] -= pay;
+        } else if (w.tsumo) {
+          for (let k = 0; k < N; k++) {
             if (k === w.s) continue;
             const p = (dealer ? ceil100(r.base * 2) : k === d ? ceil100(r.base * 2) : ceil100(r.base)) + honba * 100;
             deltas[k] -= p; pay += p;
@@ -16427,10 +16457,10 @@ draw();
           ura: H.riichi[w.s] ? uraInds(H) : [] });
       });
       G.kyotaku = 0;
-      for (let k = 0; k < 4; k++) G.scores[k] += deltas[k];
+      for (let k = 0; k < N; k++) G.scores[k] += deltas[k];
       const tobi = [];
       if (G.len !== 'one') {
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < N; k++) {
           if (G.scores[k] >= 0 || deltas[k] >= 0) continue;
           const to = wins[0].tsumo ? wins[0].s : (wins.find((w) => w.from === k) || wins[0]).s;
           G.scores[k] -= TOBI; G.scores[to] += TOBI; deltas[k] -= TOBI; deltas[to] += TOBI;
@@ -16442,18 +16472,19 @@ draw();
     }
     function endDraw(G) {
       const H = G.hand;
-      const ten = [0, 1, 2, 3].map((k) => tenpaiWaits(H, k).length > 0);
+      const N = NP(G);
+      const ten = perSeat(G, (k) => tenpaiWaits(H, k).length > 0);
       const n = ten.filter(Boolean).length;
-      const deltas = [0, 0, 0, 0];
-      if (n > 0 && n < 4) for (let k = 0; k < 4; k++) deltas[k] = ten[k] ? 3000 / n : -3000 / (4 - n);
-      for (let k = 0; k < 4; k++) G.scores[k] += deltas[k];
+      const deltas = Array(N).fill(0);
+      if (n > 0 && n < N) for (let k = 0; k < N; k++) deltas[k] = ten[k] ? 3000 / n : -3000 / (N - n);
+      for (let k = 0; k < N; k++) G.scores[k] += deltas[k];
       refundSticks(G);
       // 聴牌した人の手牌・鳴き・待ち（結果の画面で見せる）
       H.result = {
         kind: 'draw', reason: '流局', tenpai: ten, deltas, renchan: ten[dealerOf(G)],
         hands: H.hands.map((h, k) => (ten[k] ? h.slice().sort((a, b) => a - b) : null)),
         melds: H.melds.map((ms, k) => (ten[k] ? ms.map((m) => ({ k: m.k, ids: m.ids.slice(), called: m.called })) : null)),
-        waits: [0, 1, 2, 3].map((k) => (ten[k] ? tenpaiWaits(H, k) : null)),
+        waits: perSeat(G, (k) => (ten[k] ? tenpaiWaits(H, k) : null)),
       };
       H.phase = 'end';
     }
@@ -16461,13 +16492,13 @@ draw();
     function refundSticks(G) {
       const H = G.hand;
       if (G.len !== 'one') return;
-      for (let k = 0; k < 4; k++) if (H.riichi[k] && H.pendingRiichi !== k) G.scores[k] += 1000;
+      for (let k = 0; k < NP(G); k++) if (H.riichi[k] && H.pendingRiichi !== k) G.scores[k] += 1000;
       G.kyotaku = 0;
     }
     function endAbort(G, reason, s = -1) {
       const H = G.hand;
       refundSticks(G);
-      H.result = { kind: 'abort', reason, s, deltas: [0, 0, 0, 0], renchan: true, hands: s >= 0 ? H.hands.map((h, k) => (k === s ? h.slice() : null)) : [null, null, null, null] };
+      H.result = { kind: 'abort', reason, s, deltas: perSeat(G, () => 0), renchan: true, hands: H.hands.map((h, k) => (k === s ? h.slice() : null)) };
       H.phase = 'end';
     }
 
@@ -16479,12 +16510,13 @@ draw();
       if (G.len === 'one') {
         // 1局清算：毎局 25000 点から。流局・途中流局で残った立直棒は持ち主に返す
         G.kyotaku = 0; G.honba = 0;
-        G.scores = [START, START, START, START];
-        G.kyoku = (G.kyoku + 1) % 4;
+        G.scores = perSeat(G, () => ruleOf(G).start);
+        G.kyoku = (G.kyoku + 1) % NP(G);
         startHand(G, rng);
         return;
       }
-      const lastHand = G.len === 'east' ? G.round === 0 && G.kyoku === 3 : G.round === 1 && G.kyoku === 3;
+      const lastK = NP(G) - 1;
+      const lastHand = G.len === 'east' ? G.round === 0 && G.kyoku === lastK : G.round === 1 && G.kyoku === lastK;
       const d = dealerOf(G);
       const tobi = G.scores.some((x) => x < 0);
       let end = tobi;
@@ -16493,7 +16525,7 @@ draw();
         else {
           // オーラス：親が連荘しても、親がトップ（30000点以上）なら終わる
           const rank = ranking(G);
-          if (rank[0] === d && G.scores[d] >= RETURN) end = true;
+          if (rank[0] === d && G.scores[d] >= ruleOf(G).ret) end = true;
         }
       }
       // 終わるときは局を進めない（最後の局の表示のまま）
@@ -16502,28 +16534,30 @@ draw();
       else {
         G.honba = r.kind === 'agari' ? 0 : G.honba + 1;
         G.kyoku++;
-        if (G.kyoku === 4) { G.kyoku = 0; G.round++; }
+        if (G.kyoku === NP(G)) { G.kyoku = 0; G.round++; }
       }
       if (r.kind === 'agari' && !r.renchan) G.honba = 0;
       startHand(G, rng);
     }
     // 順位（同点は起家に近いほうが上）
     function ranking(G) {
-      return [0, 1, 2, 3].sort((a, b) => G.scores[b] - G.scores[a] || ((a - G.start + 4) % 4) - ((b - G.start + 4) % 4));
+      const n = NP(G);
+      return seatList(G).sort((a, b) => G.scores[b] - G.scores[a] || ((a - G.start + n) % n) - ((b - G.start + n) % n));
     }
     function finishGame(G) {
       const rank = ranking(G);
+      const R = ruleOf(G);
       // 残った供託はトップへ
       G.scores[rank[0]] += G.kyotaku * 1000; G.kyotaku = 0;
-      const pts = [0, 0, 0, 0];
-      rank.forEach((s, i) => { pts[s] = (G.scores[s] - RETURN) / 1000 + UMA[i] + (i === 0 ? OKA : 0); });
+      const pts = perSeat(G, () => 0);
+      rank.forEach((s, i) => { pts[s] = (G.scores[s] - R.ret) / 1000 + R.uma[i] + (i === 0 ? okaOf(G) : 0); });
       G.over = true;
       G.final = { rank, pts, scores: G.scores.slice() };
     }
     // 精算の単位（1000点 = 1）。対局中は 25000 点からの差、終わったら順位ウマ・オカ込み
     function settleUnits(G, s) {
       if (G.final) return G.final.pts[s];
-      return (G.scores[s] - START) / 1000;
+      return (G.scores[s] - ruleOf(G).start) / 1000;
     }
     // 途中でやめるとき（東風戦・半荘戦）：今の点数で順位を決めて終わる
     function quitGame(G) {
@@ -16531,7 +16565,7 @@ draw();
       // まだ1局も終わっていないときは、精算しない（順位ウマ・オカも付けない）
       if (G.handNo <= 1 && !(G.hand && G.hand.result)) {
         G.over = true;
-        G.final = { rank: ranking(G), pts: [0, 0, 0, 0], scores: G.scores.slice(), void: true };
+        G.final = { rank: ranking(G), pts: perSeat(G, () => 0), scores: G.scores.slice(), void: true };
         return;
       }
       finishGame(G);
@@ -16544,6 +16578,7 @@ draw();
       const v = {
         len: G.len, scores: G.scores.slice(), round: G.round, kyoku: G.kyoku, honba: G.honba, kyotaku: G.kyotaku, start: G.start,
         dealer: dealerOf(G), handNo: G.handNo, over: G.over, final: G.final, seat,
+        n: NP(G), rule: { ...ruleOf(G), oka: okaOf(G) },
       };
       if (!H) return v;
       v.hand = {
@@ -16574,7 +16609,7 @@ draw();
       T, RED, isRed, isHonor, isTerm, isYaochu, doraOf, counts, tileName, WIND_NAMES,
       shanten, shantenNormal, waits, isAgari, evaluate, basePoints,
       newGame, startHand, nextHand, act, turnOptions, callOptions, view, pending, dealerOf, seatWindOf, roundWindOf,
-      ranking, settleUnits, quitGame, tenpaiWaits, furitenOf, UMA, OKA, START, RETURN,
+      ranking, settleUnits, quitGame, tenpaiWaits, furitenOf, UMA, OKA, START, RETURN, RULES,
     };
   })();
   // ---------- CPU の打ち方 ----------
@@ -16592,6 +16627,7 @@ draw();
       for (const r of H.river) for (const x of r) if (!x.called) v[T(x.id)]++;
       for (const ms of H.melds) for (const m of ms) for (const id of m.ids) v[T(id)]++;
       for (const i of [4, 6, 8, 10, 12].slice(0, H.doraN)) v[T(H.dead[i])]++;
+      if ((G.n || 4) < 4) for (let t = 1; t <= 7; t++) v[t] = 4; // 三麻・2人：2〜8萬は無い
       return v;
     }
     // 向聴数が下がる牌の残り枚数
@@ -16606,11 +16642,11 @@ draw();
       }
       return n;
     }
-    const doraTypes = (G) => [4, 6, 8, 10, 12].slice(0, G.hand.doraN).map((i) => doraOf(T(G.hand.dead[i])));
+    const doraTypes = (G) => [4, 6, 8, 10, 12].slice(0, G.hand.doraN).map((i) => doraOf(T(G.hand.dead[i]), (G.n || 4) < 4));
     const yakuhaiOf = (G, s) => [31, 32, 33, MJ.seatWindOf(G, s), MJ.roundWindOf(G)];
 
     // 立直している相手（自分以外）
-    const threats = (G, s) => [0, 1, 2, 3].filter((k) => k !== s && (G.hand.riichi[k] || G.hand.melds[k].length >= 3));
+    const threats = (G, s) => G.hand.riichi.map((_, k) => k).filter((k) => k !== s && (G.hand.riichi[k] || G.hand.melds[k].length >= 3));
     // 牌の危なさ（0 = 安全 〜 10）。相手 k に対して
     function danger(G, k, t, vis) {
       const H = G.hand;
@@ -16620,9 +16656,9 @@ draw();
       if (H.riichi[k]) {
         const at = H.riichiAt[k];
         const after = [];
-        for (let j = 0; j < 4; j++) for (const x of H.river[j]) after.push(x);
+        for (let j = 0; j < H.river.length; j++) for (const x of H.river[j]) after.push(x);
         // おおまかに：立直より後の河の牌（河の順番だけで判断する）
-        for (let j = 0; j < 4; j++) if (j !== k && H.river[j].slice(Math.max(0, at)).some((x) => T(x.id) === t)) return 0.5;
+        for (let j = 0; j < H.river.length; j++) if (j !== k && H.river[j].slice(Math.max(0, at)).some((x) => T(x.id) === t)) return 0.5;
       }
       if (isHonor(t)) { const left = 4 - vis[t]; return left <= 0 ? 0 : left === 1 ? 1 : left === 2 ? 3 : 5; }
       const n = t % 9;
@@ -16947,7 +16983,10 @@ draw();
     { name: '鳴きのゲン', icon: '📣', persona: 'naki' },
   ];
   const LEN_NAMES = { one: '1局清算', east: '東風戦', half: '半荘戦' };
-  let len = 'east';
+  const N_NAMES = { 4: '4人', 3: '三麻', 2: '2人' };
+  const N_SUBS = { 4: '4人打ち ・ 喰いタン後付けあり ・ 赤ドラ3枚', 3: '三麻 ・ 二〜八萬なし ・ チーなし ・ 赤ドラ2枚', 2: '2人麻雀 ・ 二〜八萬なし ・ チーなし ・ 赤ドラ2枚' };
+  let len = 'east', nPlayers = 4;
+  const roomN = (r) => (r.n === 2 || r.n === 3 ? r.n : r.seats.length === 2 || r.seats.length === 3 ? r.seats.length : 4);
   const TURN_MS = 650, CALL_MS = 350, NET_TURN_SEC = 25, NET_CALL_SEC = 12, NET_NEXT_SEC = 12;
 
   // ---------- メニュー ----------
@@ -16955,6 +16994,11 @@ draw();
   let myRoom = null;   // 自分が入っている卓（ロビー）
   function renderMenu() {
     document.querySelectorAll('#lenSeg button').forEach((b) => b.classList.toggle('on', b.dataset.len === len));
+    document.querySelectorAll('#nSeg button').forEach((b) => b.classList.toggle('on', +b.dataset.n === nPlayers));
+    $('eastSmall').textContent = `東1〜${nPlayers}局`;
+    $('halfSmall').textContent = `東南${nPlayers * 2}局`;
+    $('menuSub').textContent = N_SUBS[nPlayers];
+    $('cpuList').querySelectorAll('span').forEach((x, i) => { x.hidden = i >= nPlayers - 1; });
     const dep = depositFor(mjRate);
     $('rateText').innerHTML = `レート：1000点 = <b>${fmt(mjRate)}</b> メダル<br>保証金：<b>${fmt(dep)}</b> メダル（始めるのに必要な枚数）`;
     const can = ready && casinoOn && credit >= dep;
@@ -16976,7 +17020,7 @@ draw();
       const host = r.host === me.id;
       const humans = r.seats.filter(Boolean).length;
       box.innerHTML = `
-        <div class="room" style="margin-bottom:8px"><div class="rn"><b>${esc(r.name)}</b><small>${LEN_NAMES[r.len]} ・ 1000点 = ${fmt(r.rate)}メダル ・ 保証金 ${fmt(depositFor(r.rate))}</small></div></div>
+        <div class="room" style="margin-bottom:8px"><div class="rn"><b>${esc(r.name)}</b><small>${N_NAMES[roomN(r)]} ・ ${LEN_NAMES[r.len]} ・ 1000点 = ${fmt(r.rate)}メダル ・ 保証金 ${fmt(depositFor(r.rate))}</small></div></div>
         <div class="seats">${r.seats.map((u, i) => `<div class="seat ${u ? 'taken' : ''}">${u ? `${u === r.host ? '👑 ' : ''}${esc(r.names[u] || u)}` : `空き席（CPU）`}</div>`).join('')}</div>
         <div class="row">
           <button class="chip-btn gray" type="button" id="leaveRoomBtn">${host ? '卓をたたむ' : '抜ける'}</button>
@@ -16992,14 +17036,15 @@ draw();
       <div class="rooms">${list.length ? list.map((r) => {
         const n = r.seats.filter(Boolean).length;
         const enough = credit >= depositFor(r.rate);
-        return `<div class="room"><div class="rn"><b>${esc(r.name)}</b><small>${LEN_NAMES[r.len] || ''} ・ ${n}/4人 ・ 1000点 = ${fmt(r.rate)}メダル</small></div>
-          <button class="chip-btn" type="button" data-join="${esc(r.id)}" ${n >= 4 || !enough || !casinoOn ? 'disabled' : ''}>${enough ? '入る' : 'メダル不足'}</button></div>`;
+        return `<div class="room"><div class="rn"><b>${esc(r.name)}</b><small>${N_NAMES[roomN(r)]} ・ ${LEN_NAMES[r.len] || ''} ・ ${n}/${r.seats.length}人 ・ 1000点 = ${fmt(r.rate)}メダル</small></div>
+          <button class="chip-btn" type="button" data-join="${esc(r.id)}" ${n >= r.seats.length || !enough || !casinoOn ? 'disabled' : ''}>${enough ? '入る' : 'メダル不足'}</button></div>`;
       }).join('') : '<p class="note">いま待っている卓はありません</p>'}</div>
-      <button class="chip-btn" type="button" id="createRoomBtn" style="width:100%;padding:10px" ${!casinoOn || credit < depositFor(mjRate) ? 'disabled' : ''}>卓を作る（${LEN_NAMES[len]}）</button>`;
+      <button class="chip-btn" type="button" id="createRoomBtn" style="width:100%;padding:10px" ${!casinoOn || credit < depositFor(mjRate) ? 'disabled' : ''}>卓を作る（${N_NAMES[nPlayers]}・${LEN_NAMES[len]}）</button>`;
     box.querySelectorAll('[data-join]').forEach((b) => (b.onclick = () => { b.disabled = true; send('mj-join', { tid: b.dataset.join }); }));
-    $('createRoomBtn').onclick = () => { $('createRoomBtn').disabled = true; send('mj-create', { len }); };
+    $('createRoomBtn').onclick = () => { $('createRoomBtn').disabled = true; send('mj-create', { len, n: nPlayers }); };
   }
   document.querySelectorAll('#lenSeg button').forEach((b) => b.addEventListener('click', () => { len = b.dataset.len; renderMenu(); }));
+  document.querySelectorAll('#nSeg button').forEach((b) => b.addEventListener('click', () => { nPlayers = +b.dataset.n; renderMenu(); }));
   $('cpuBtn').addEventListener('click', startLocal);
 
   // ---------- 対局を始める ----------
@@ -17009,17 +17054,19 @@ draw();
   function startLocal() {
     if (!ready || !casinoOn || credit < depositFor(mjRate) || S) return;
     S = baseSession('local', mjRate);
-    S.G = MJ.newGame(len);
+    S.G = MJ.newGame(len, nPlayers);
     S.mySeat = 0;
-    S.names = [me ? me.name : 'あなた', ...CPU.map((c) => c.name)];
-    S.icons = ['🙂', ...CPU.map((c) => c.icon)];
-    S.personas = [null, ...CPU.map((c) => c.persona)];
+    const cpus = CPU.slice(0, nPlayers - 1);
+    S.names = [me ? me.name : 'あなた', ...cpus.map((c) => c.name)];
+    S.icons = ['🙂', ...cpus.map((c) => c.icon)];
+    S.personas = [null, ...cpus.map((c) => c.persona)];
     showTable();
     step();
   }
   function showTable() {
     $('menu').hidden = true; $('tableScreen').hidden = false;
-    $('hudTitle').textContent = `${LEN_NAMES[S.kind === 'local' ? S.G.len : S.len] || ''}・千点${fmt(S.rate)}枚`;
+    const n = S.G ? S.G.n || 4 : S.n || 4;
+    $('hudTitle').textContent = `${n < 4 ? N_NAMES[n] + '・' : ''}${LEN_NAMES[S.kind === 'local' ? S.G.len : S.len] || ''}・千点${fmt(S.rate)}枚`;
     updateWallet();
   }
   function backToMenu() {
@@ -17141,8 +17188,12 @@ draw();
       } else showResult(V);
     }
   }
-  const posOf = (s) => (s - S.mySeat + 4) % 4;
-  const seatAtPos = (p) => (S.mySeat + p) % 4;
+  // 画面の場所（0 下・1 右・2 上・3 左）。三麻は 下・右（下家）・左（上家）、2人は 下・上
+  const POS = { 4: [0, 1, 2, 3], 3: [0, 1, 3], 2: [0, 2] };
+  const nOf = () => (S && S.V && S.V.n) || 4;
+  const posOf = (s) => { const n = nOf(); return POS[n][(s - S.mySeat + n) % n]; };
+  const seatAtPos = (p) => { const n = nOf(); const r = POS[n].indexOf(p); return r < 0 ? -1 : (S.mySeat + r) % n; };
+  const seatsN = (V) => [...Array(V.n || 4).keys()];
   function bubble(s, word) {
     const el = document.querySelector(`.pl[data-pos="${posOf(s)}"] .bubble`);
     if (!el) return;
@@ -17171,10 +17222,15 @@ draw();
     if (!S || !S.V || !S.V.hand) return;
     const V = S.V, H = V.hand;
     const winds = '東南西北';
+    const N = V.n || 4;
+    $('board').classList.toggle('n3', N === 3);
+    $('board').classList.toggle('n2', N === 2);
     for (let p = 0; p < 4; p++) {
       const s = seatAtPos(p);
       const el = document.querySelector(`.pl[data-pos="${p}"]`);
-      const wind = winds[(s - V.dealer + 4) % 4];
+      if (s < 0) { el.hidden = true; el.innerHTML = ''; continue; }
+      el.hidden = false;
+      const wind = winds[(s - V.dealer + N) % N];
       // 立直宣言牌は横向き。宣言牌が鳴かれたときは、次に捨てた牌を横にする
       const rv = H.river[s];
       let sideAt = rv.findIndex((r) => r.riichi);
@@ -17291,10 +17347,10 @@ draw();
     let units = null;
     if (V.len === 'one') {
       const h = V.hand;
-      if (h && h.result && !S.done.includes(h.no)) { S.done.push(h.no); S.bank += (V.scores[s] - MJ.START) / 1000; }
+      if (h && h.result && !S.done.includes(h.no)) { S.done.push(h.no); S.bank += (V.scores[s] - startPts(V)) / 1000; }
       units = S.bank;
     } else if (V.over && V.final) units = V.final.pts[s];
-    else if (V.hand && V.hand.result) units = (V.scores[s] - MJ.START) / 1000;
+    else if (V.hand && V.hand.result) units = (V.scores[s] - startPts(V)) / 1000;
     if (units === null) return;
     let target = Math.round(units * S.rate);
     if (target < -S.deposit) target = -S.deposit;
@@ -17302,6 +17358,8 @@ draw();
     if (d) { S.sent = target; addMedals(d); saveLedger(); }
     if (target <= -S.deposit) { S.broke = true; onBroke(); }
   }
+  // 持ち点（4人 25000、三麻・2人 35000）
+  const startPts = (V) => (V.rule && V.rule.start) || MJ.START;
   function saveLedger() { if (S && S.tid && embedded) send('mj-ledger', { tid: S.tid, ledger: { sent: S.sent, bank: S.bank, done: S.done.slice(-50), broke: S.broke } }); }
   function onBroke() {
     saveLedger();
@@ -17329,7 +17387,7 @@ draw();
       if (r.tobi && r.tobi.length) html += `<p class="note">トビ賞：${r.tobi.map((t) => `${name(t.from)} → ${name(t.to)} 10,000点`).join('、')}</p>`;
       if (r.wins.some((w) => w.from === S.mySeat && !w.tsumo)) sfx.lose();
     } else if (r.kind === 'draw') {
-      const tens = [0, 1, 2, 3].filter((s) => r.tenpai[s]);
+      const tens = seatsN(V).filter((s) => r.tenpai[s]);
       html += `<h3>流局</h3>${tens.length ? '' : '<p class="note">全員ノーテン</p>'}`;
       // 聴牌した人の手牌と待ち牌
       for (const s of tens) {
@@ -17338,12 +17396,12 @@ draw();
           ${r.hands && r.hands[s] ? `<div class="res-hand">${r.hands[s].map((x) => tileHTML(x)).join('')}${meld ? '<span class="sp"></span>' + meld : ''}</div>` : ''}
           ${r.waits && r.waits[s] ? `<div class="ten-waits"><span>待ち</span>${r.waits[s].map((t) => typeHTML(t)).join('')}</div>` : ''}</div>`;
       }
-      const noten = [0, 1, 2, 3].filter((s) => !r.tenpai[s]);
+      const noten = seatsN(V).filter((s) => !r.tenpai[s]);
       if (tens.length && noten.length) html += `<p class="note">ノーテン：${noten.map(name).join('、')}</p>`;
     } else {
       html += `<h3>途中流局：${esc(r.reason)}</h3>`;
     }
-    html += `<table class="dl">${[0, 1, 2, 3].map((s) => `<tr><td class="${s === S.mySeat ? 'mine' : ''}">${name(s)}</td><td class="n num">${fmt(V.scores[s] - (V.len === 'one' ? 0 : 0))}</td><td class="n num ${r.deltas[s] > 0 ? 'plus' : r.deltas[s] < 0 ? 'minus' : ''}">${r.deltas[s] ? signed(r.deltas[s]) : ''}</td></tr>`).join('')}</table>`;
+    html += `<table class="dl">${seatsN(V).map((s) => `<tr><td class="${s === S.mySeat ? 'mine' : ''}">${name(s)}</td><td class="n num">${fmt(V.scores[s] - (V.len === 'one' ? 0 : 0))}</td><td class="n num ${r.deltas[s] > 0 ? 'plus' : r.deltas[s] < 0 ? 'minus' : ''}">${r.deltas[s] ? signed(r.deltas[s]) : ''}</td></tr>`).join('')}</table>`;
     html += `<p class="medal-line">メダル精算：<span class="${S.sent >= 0 ? 'plus' : 'minus'}">${signed(S.sent)}枚</span>（この対局の合計）</p>`;
     const canNext = S.kind !== 'guest' && !V.over;
     html += V.over ? `<button class="close-btn" type="button" id="resNext">結果を見る</button>`
@@ -17385,19 +17443,23 @@ draw();
     showFinal(V);
     updateWallet();
   }
+  function umaText(V) {
+    const R = V.rule || { ret: 30000, uma: MJ.UMA, oka: MJ.OKA };
+    return `精算 = (点数 − ${fmt(R.ret)}) ÷ 1000 + ウマ（${R.uma.map((u) => (u > 0 ? '+' + u : u < 0 ? '−' + -u : '±0')).join(' / ')}）、トップはオカ +${R.oka}`;
+  }
   function showFinal(V) {
     const f = V.final;
     if (!f) return;
     const name = (s) => esc(`${S.icons[s] || ''} ${S.names[s] || ''}`);
     $('resultSheet').innerHTML = `<h2>対局終了</h2>
       <table class="dl"><tr><td>順位</td><td></td><td class="n">点数</td><td class="n">精算</td></tr>${f.rank.map((s, i) => `<tr><td>${i + 1}位</td><td class="${s === S.mySeat ? 'mine' : ''}">${name(s)}</td><td class="n num">${fmt(f.scores[s])}</td><td class="n num ${f.pts[s] >= 0 ? 'plus' : 'minus'}">${signed(Math.round(f.pts[s] * 10) / 10).replace(/\.0$/, '')}</td></tr>`).join('')}</table>
-      <p class="note" style="margin-top:6px">${f.void ? '1局も終わる前にやめたので、精算はありません' : V.len === 'one' ? '1局清算：局ごとに精算済みです' : '精算 = (点数 − 30000) ÷ 1000 + ウマ（+20 / +10 / −10 / −20）、トップはオカ +20'}</p>
+      <p class="note" style="margin-top:6px">${f.void ? '1局も終わる前にやめたので、精算はありません' : V.len === 'one' ? '1局清算：局ごとに精算済みです' : umaText(V)}</p>
       <p class="medal-line">メダル：<span class="${S.sent >= 0 ? 'plus' : 'minus'}">${signed(S.sent)}枚</span></p>
       <div class="row"><button class="close-btn gray" type="button" id="finMenu">メニューへ</button>${S.kind === 'local' ? '<button class="close-btn" type="button" id="finAgain">もう一度</button>' : ''}</div>`;
     $('resultModal').hidden = false;
     $('finMenu').onclick = backToMenu;
     const again = $('finAgain');
-    if (again) again.onclick = () => { const l = S.G.len; backToMenu(); len = l; startLocal(); };
+    if (again) again.onclick = () => { const l = S.G.len, n = S.G.n || 4; backToMenu(); len = l; nPlayers = n; startLocal(); };
   }
 
   // ---------- やめる ----------
@@ -17420,7 +17482,7 @@ draw();
     } else if (S.kind === 'host') {
       confirmBox('対局を終わりにしますか？', one ? 'ホストがやめると、対局が終わります（終わった局の精算はそのままです）。' : 'ホストがやめると、全員いまの点数で順位を決めて精算し、対局が終わります（まだ1局も終わっていなければ、精算はありません）。', () => {
         clearTimers();
-        if (one) { S.G.over = true; S.G.final = { rank: MJ.ranking(S.G), pts: [0, 0, 0, 0], scores: S.G.scores.slice() }; } else MJ.quitGame(S.G);
+        if (one) { S.G.over = true; S.G.final = { rank: MJ.ranking(S.G), pts: S.G.scores.map(() => 0), scores: S.G.scores.slice() }; } else MJ.quitGame(S.G);
         S.G.hand.result = null; step();
       });
     } else {
@@ -17437,11 +17499,11 @@ draw();
     if (S || credit < depositFor(r.rate)) return;
     const seats = r.seats.slice();
     S = baseSession('host', r.rate);
-    S.tid = r.id; S.len = r.len;
-    S.G = MJ.newGame(r.len);
+    S.tid = r.id; S.len = r.len; S.n = roomN(r);
+    S.G = MJ.newGame(r.len, S.n);
     S.mySeat = seats.indexOf(me.id);
     S.uids = seats;
-    S.away = [false, false, false, false]; S.miss = [0, 0, 0, 0];
+    S.away = seats.map(() => false); S.miss = seats.map(() => 0);
     let ci = 0;
     S.names = seats.map((u) => (u ? r.names[u] || u : CPU[ci++ % 3].name));
     ci = 0;
@@ -17506,9 +17568,9 @@ draw();
   // ---------- みんなで打つ（参加者） ----------
   function startGuest(r) {
     S = baseSession('guest', r.rate);
-    S.tid = r.id; S.len = r.len;
+    S.tid = r.id; S.len = r.len; S.n = roomN(r);
     S.mySeat = r.seats.indexOf(me.id);
-    S.names = ['', '', '', '']; S.icons = ['', '', '', ''];
+    S.names = r.seats.map(() => ''); S.icons = r.seats.map(() => '');
     S.pub = null; S.priv = null;
     myRoom = null;
     showTable();
@@ -17674,7 +17736,7 @@ draw();
         <tr><td class="yn">役満（13翻〜）</td><td>32,000点</td><td>48,000点</td></tr></table>
       <p>1〜4翻は「符」（手の形でつく細かい点）によって少し変わります（表は30符のとき）。ツモで和了ると、全員から分けて受け取ります。</p>
       <h3>メダルの動き</h3>
-      <p>1000点 = レートの枚数（いまのレートはメニューに表示）。たとえばレート10なら、8,000点の満貫で約80枚です。東風戦・半荘戦は、最後に順位に応じたウマ（+20 / +10 / −10 / −20）とトップのオカ（+20）が加わります。</p>
+      <p>1000点 = レートの枚数（いまのレートはメニューに表示）。たとえばレート10なら、8,000点の満貫で約80枚です。東風戦・半荘戦は、最後に順位に応じたウマ（+20 / +10 / −10 / −20）とトップのオカ（+20）が加わります（三麻・2人麻雀のウマは「この卓のルール」に）。</p>
       <h3>親と子</h3>
       <p>名前の横の丸が赤い「東」の人が親です。親は点数が1.5倍になり、和了るか聴牌で流局すると、もう一度親を続けられます（連荘）。</p>`;
   }
@@ -25517,7 +25579,7 @@ draw();
     // ============================================================
     // 賭け麻雀の「みんなで打つ」卓（mahjong/{tid}。firestore.rules の match /mahjong と合わせる）
     // 卓 = { name, host, status: lobby|playing|ended|abandoned, len: one|east|half, rate（1000点のメダル。作ったときの admin/settings の mahjongRate）,
-    //        seats: [ユーザーID か '' を4つ], names: { ユーザーID: 名前 }, createdAt, updatedAt, startedAt }
+    //        n: 人数（4・3・2。古い卓には無く、4人）, seats: [ユーザーID か '' を n 個], names: { ユーザーID: 名前 }, createdAt, updatedAt, startedAt }
     // state/pub = { j: 公開の状態（JSON）, at }：ホストだけが書く / hands/{ユーザーID} = { j, at }：ホストが書き、本人とホストだけが読める
     // acts/{ユーザーID} = { j: { dk, a }（JSON）, at }：本人が書き、本人とホストが読む
     // ゲーム（iframe）は Firestore を使えないので、アプリが読み書きを中継する（ゲームが mj-* を送り、アプリが mj-rooms / mj-pub / mj-priv / mj-act などを返す）。
@@ -25534,7 +25596,7 @@ draw();
       const ids = new Set(mj.rooms.map((r) => r.id));
       const all = mjLedgers();
       const ledgers = Object.fromEntries(Object.entries(all).filter(([k]) => ids.has(k)));
-      mjPost({ type: "mj-rooms", rooms: mj.rooms.map((r) => ({ id: r.id, name: r.name, host: r.host, status: r.status, len: r.len, rate: r.rate, seats: r.seats, names: r.names })), ledgers });
+      mjPost({ type: "mj-rooms", rooms: mj.rooms.map((r) => ({ id: r.id, name: r.name, host: r.host, status: r.status, len: r.len, n: r.n || 4, rate: r.rate, seats: r.seats, names: r.names })), ledgers });
     }
     function mjWatch(on) {
       if (!on) { mj.listUnsub?.(); mj.listUnsub = null; return; }
@@ -25551,16 +25613,17 @@ draw();
       );
     }
     const mjMine = () => mj.rooms.find((r) => r.seats.includes(state.me.id) && (r.status === "lobby" || r.status === "playing"));
-    async function mjCreate(len) {
+    async function mjCreate(len, n = 4) {
       try {
         if (!state.me || isRestricted(state.me)) throw new Error("今は遊べません");
         if (!adminSettings.slotOn) throw new Error("カジノはお休み中です");
         if (!["one", "east", "half"].includes(len)) throw new Error("対局の長さを選んでください");
+        if (![2, 3, 4].includes(n)) throw new Error("人数を選んでください");
         if (mjMine()) throw new Error("参加中の卓があります。先に抜けてください");
         const name = `${state.me.name}の卓`.slice(0, 30);
         await setDoc(doc(collection(db, "mahjong")), {
-          name, host: state.me.id, status: "lobby", len, rate: adminSettings.mahjongRate,
-          seats: [state.me.id, "", "", ""], names: { [state.me.id]: state.me.name.slice(0, 30) },
+          name, host: state.me.id, status: "lobby", len, n, rate: adminSettings.mahjongRate,
+          seats: [state.me.id, ...Array(n - 1).fill("")], names: { [state.me.id]: state.me.name.slice(0, 30) },
           createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
       } catch (e) { mjError(e, "卓を作れませんでした"); }
@@ -25675,7 +25738,7 @@ draw();
       if (!state.me) return;
       const tid = typeof d.tid === "string" && /^[A-Za-z0-9]{1,40}$/.test(d.tid) ? d.tid : null;
       if (d.type === "mj-watch") { mjWatch(true); if (mj.listUnsub) mjSendRooms(); }
-      else if (d.type === "mj-create") mjCreate(d.len);
+      else if (d.type === "mj-create") mjCreate(d.len, d.n === 2 || d.n === 3 ? d.n : 4);
       else if (!tid) return;
       else if (d.type === "mj-join") mjJoin(tid);
       else if (d.type === "mj-leave") mjLeave(tid, !!d.playing);
