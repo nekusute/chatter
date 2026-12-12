@@ -31549,7 +31549,8 @@ draw();
     const PET_BASE = 500;         // Lv.1 → 2 に必要なコイン
     const PET_GROWTH = 1.15;
     const PET_MEAL_MIN = 100, PET_MEAL_MAX = 20000;
-    const PET_MEAL_DIV = 200;     // ごはん1食の値段 = exp ÷ 200（PET_MEAL_MIN〜PET_MEAL_MAX）。1食で満腹度が半分回復する
+    const PET_MEAL_DIV = 200;     // ごはん1食の値段 = exp ÷ 200（PET_MEAL_MIN〜PET_MEAL_MAX）
+    const PET_BITE = 0.25;        // 1食で回復する満腹度
     const PET_GIVE_MIN = 100;     // コインをあげる最低の数（ごはん2食分以上なら満腹にもなる）
     const PET_FULL_MS = 24 * 3600e3;  // 満腹から空腹までの時間（半分を切ると「おなかがすいた」）
     const PET_FAT_MS = 16 * 3600e3;   // 太りすぎのとき（おなかが早くすく）
@@ -31557,7 +31558,7 @@ draw();
     const PET_BACK_MIN = 1000, PET_BACK_MAX = 1000000, PET_BACK_DIV = 20; // 連れもどす値段 = exp ÷ 20（PET_BACK_MIN〜PET_BACK_MAX）
     const PET_STOCK_MAX = 60;     // 買いだめできる数
     const PET_HATE = 10;          // なつき度（0〜100。はじめは50）がこれより下なら、きらわれていて好物しか食べない
-    const PET_FAT = [40, 95];     // 体重（0〜100）がこれ以上で、ぽっちゃり・太りすぎ
+    const PET_FAT = [70, 95];     // 体重（0〜100）がこれ以上で、ぽっちゃり・太りすぎ
     const PET_NAME_MAX = 20;
     const PET_KINDS = [["cat", "ネコ"], ["dog", "イヌ"], ["rabbit", "ウサギ"], ["bear", "クマ"], ["slime", "スライム"], ["dragon", "ドラゴン"], ["dino", "恐竜"], ["fish", "魚"], ["bird", "鳥"]];
     const PET_FOODS = [["rice", "おにぎり"], ["meat", "おにく"], ["fish", "おさかな"], ["carrot", "にんじん"], ["apple", "りんご"], ["honey", "はちみつ"], ["seed", "たね"], ["worm", "ミミズ"], ["chili", "とうがらし"]];
@@ -31587,23 +31588,23 @@ draw();
       const full = petFullAt(s, at), taste = petTaste(s.kind, food), keep = (v) => Math.max(0, Math.min(100, v));
       s.love = keep(s.love + (taste > 0 ? 8 : taste < 0 ? -12 : 1));
       s.fat = keep(s.fat + (taste > 0 ? 10 : -6) + (full > 0.9 ? 12 : 0));
-      s.fed = at - (1 - Math.min(1, full + 0.5)) * petSpan(s);
+      s.fed = at - (1 - Math.min(1, full + PET_BITE)) * petSpan(s);
       s.eaten++;
     }
     // 買いだめの中から次に食べるもの（stock の番号。-1：食べない）。ふだんは好物、太りそうならふつうのもの、苦手なものは最後
     function petPick(s) {
-      const score = s.stock.map((food) => { const t = petTaste(s.kind, food); return s.love < PET_HATE ? (t > 0 ? 1 : -1) : t > 0 ? (s.fat < 30 ? 3 : 1) : t < 0 ? 0 : 2; });
+      const score = s.stock.map((food) => { const t = petTaste(s.kind, food); return s.love < PET_HATE ? (t > 0 ? 1 : -1) : t > 0 ? (s.fat < PET_FAT[0] - 10 ? 3 : 1) : t < 0 ? 0 : 2; });
       const best = Math.max(-1, ...score);
       return best < 0 ? -1 : score.indexOf(best);
     }
-    // いまのようす。買いだめは、むだが出ず、おなかもすかないとき（満腹度が半分になったとき）に食べる。
+    // いまのようす。買いだめは、むだが出ず、おなかもすかないとき（満腹度が 1 - PET_BITE になったとき）に食べる。
     // fed：満腹だった（とみなす）時刻、ate：最後の保存のあとに自分で食べた数、goneAt：このまま何もしないと逃げだす時刻。
     // p には、pets の文書か、前に petNow で求めたものを渡す
     function petNow(p, now = Date.now()) {
       const s = { ...p, love: p.love ?? 50, fat: p.fat ?? 0, stock: [...(p.stock || [])], eaten: p.eaten ?? 0, fed: p.fed ?? ms(p.fedAt), ate: p.ate ?? 0, old: p.old ?? !("eaten" in p) };
       const from = ms(p.updatedAt);
       for (;;) {
-        const at = Math.max(s.fed + petSpan(s) / 2, from), i = petPick(s);
+        const at = Math.max(s.fed + petSpan(s) * PET_BITE, from), i = petPick(s);
         if (i < 0 || at > now || (!s.old && at >= s.fed + petSpan(s) + PET_LIMIT_MS)) break;
         petBite(s, s.stock.splice(i, 1)[0], at);
         s.ate++;
@@ -32759,7 +32760,7 @@ draw();
           ${petBar("次のレベルまで", `あと ${petCoins(to - p.exp)}`, Math.floor((p.exp - from) / (to - from) * 100), "bg-indigo-500")}
           ${nextStage ? `<p class="text-xs text-center text-slate-500">Lv.${nextStage[0]} で「${nextStage[1]}」に進化します</p>` : ""}
         </div>
-        <div class="mt-5 flex items-baseline gap-2"><h3 class="text-sm font-bold text-slate-800">ごはん</h3><span class="text-xs text-slate-500">満腹度 +50%</span><span class="ml-auto text-xs font-bold text-amber-700 tabular-nums">1食 ${petCoins(petMeal(p.exp))}</span></div>
+        <div class="mt-5 flex items-baseline gap-2"><h3 class="text-sm font-bold text-slate-800">ごはん</h3><span class="text-xs text-slate-500">満腹度 +${PET_BITE * 100}%</span><span class="ml-auto text-xs font-bold text-amber-700 tabular-nums">1食 ${petCoins(petMeal(p.exp))}</span></div>
         <div class="mt-2 grid grid-cols-3 gap-2">${PET_FOODS.map(([id, label]) => `
           <button type="button" data-action="pet-food" data-food="${id}" class="relative flex flex-col items-center rounded-2xl ring-1 px-1 pt-3 pb-2 transition ${id === like ? "bg-rose-50 ring-rose-200" : "bg-white ring-slate-200 hover:bg-slate-50"}">
             <span class="h-9 flex items-center">${petIcon(id, 3)}</span><span class="mt-1 text-xs font-semibold text-slate-700">${label}</span>
@@ -32838,7 +32839,7 @@ draw();
         ${petCoinBar()}
         <form id="form-pet-stock" class="mt-4 space-y-4">
           <div class="text-center"><h3 class="font-bold text-slate-900">「${esc(p.name)}」の買いだめ</h3>
-            <p class="mt-1 text-xs text-slate-500 leading-relaxed">満腹度が半分になるたびに、自動で1食たべます（1日に2食くらい）。アプリを開いていなくても食べます。</p></div>
+            <p class="mt-1 text-xs text-slate-500 leading-relaxed">満腹度が ${100 - PET_BITE * 100}% になるたびに、自動で1食たべます（1日に4食くらい）。アプリを開いていなくても食べます。</p></div>
           ${room > 0 ? `
           <div class="grid grid-cols-5 gap-1.5">${opt("", "おまかせ", petIcon("bento"))}${PET_FOODS.map(([id, label]) => opt(id, label, petIcon(id))).join("")}</div>
           <p id="pet-stock-note" class="text-xs text-center text-slate-500"></p>
@@ -32866,7 +32867,7 @@ draw();
       const list = [], like = PET_TASTE[p.kind][0], plain = PET_FOODS.map(([id]) => id).filter((id) => !petTaste(p.kind, id));
       let fat = p.fat, love = p.love;
       for (let i = 0; i < count; i++) {
-        const good = fat < 30 || love < PET_HATE;
+        const good = fat < PET_FAT[0] - 10 || love < PET_HATE; // ぽっちゃりにならない範囲で
         list.push(good ? like : plain[i % plain.length]);
         fat = Math.max(0, fat + (good ? 10 : -6));
         love += good ? 8 : 1;
@@ -33017,7 +33018,7 @@ draw();
         if (!await ask(amount)) return;
         const r = await petTx(p.id, (s) => {
           if (!s || s.gone) throw petError("ペットがいません");
-          return { cost: amount, fill: amount >= 2 * petMeal(s.exp) };
+          return { cost: amount, fill: amount >= Math.ceil(1 / PET_BITE) * petMeal(s.exp) }; // 満腹になる分のごはんの値段より多ければ、満腹にする
         });
         const up = petLevel(r.exp) - petLevel(r.before.exp);
         petAfter(p.id, r, up >= 10 ? "cake" : up > 0 ? "pudding" : "cookie");
