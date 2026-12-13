@@ -26725,8 +26725,8 @@ draw();
     // ============================================================
     const LETTERS_ID = "letters";
     const LETTERS_WORD = "Chatter";
-    const LETTERS_CHAR_COIN = 100; // 正しい文字1つ
-    const LETTERS_COIN = 1000; // 1単語そろったとき
+    const LETTERS_CHAR_COIN = 500; // 正しい文字1つ
+    const LETTERS_COIN = 6500; // 1単語そろったとき（7文字分の 3500 と合わせて1単語で 10000）
     const LETTERS_MAX = 50; // 1回でコインになる単語の数の上限（firestore.rules の coinsFor と合わせる）
     // n：受け止めた正しい文字の数
     const lettersCoins = (n) => {
@@ -26943,13 +26943,16 @@ draw();
         el.animate([{ transform: "scale(1)" }, { transform: `scale(${big ? 1.6 : 1.35}) rotate(${big ? -8 : 0}deg)`, offset: 0.35 }, { transform: "scale(1)" }],
           { duration: big ? 520 : 360, easing: "cubic-bezier(.3, 1.6, .5, 1)" });
       };
-      const spawn = () => {
+      const spawn = (dy = 0) => {
         const need = LETTERS_WORD[idx];
         const others = [...new Set(LETTERS_WORD)].filter((ch) => ch !== need);
         const ch = Math.random() < 0.42 ? need : others[Math.floor(Math.random() * others.length)];
-        const x = S / 2 + 6 + Math.random() * Math.max(1, W - S - 12);
-        const sp = Math.min(560, (170 + words * 22) * Math.min(1.4, Math.max(0.8, H / 560))); // 落ちる速さ（px/秒）。単語がそろうほど速く
-        items.push({ ch, x, y: -S, vy: sp * (0.9 + Math.random() * 0.2), rot: (Math.random() - 0.5) * 0.3, vr: (Math.random() - 0.5) * 0.5 });
+        // 出たばかりの文字と重ならない横の位置を選ぶ（何度か試してだめならそのまま）
+        const rx = () => S / 2 + 6 + Math.random() * Math.max(1, W - S - 12);
+        let x = rx();
+        for (let i = 0; i < 8 && items.some((it) => it.y < S * 2.5 && Math.abs(it.x - x) < S * 1.1); i++) x = rx();
+        const sp = Math.min(760, (250 + words * 30) * Math.min(1.4, Math.max(0.8, H / 560))); // 落ちる速さ（px/秒）。単語がそろうほど速く
+        items.push({ ch, x, y: -S - dy, vy: sp * (0.9 + Math.random() * 0.2), rot: (Math.random() - 0.5) * 0.3, vr: (Math.random() - 0.5) * 0.5 });
       };
       const caught = (it) => {
         const by = byOf();
@@ -27008,15 +27011,17 @@ draw();
 
       const update = (dt) => {
         const dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
-        if (dir) basket.tx += dir * 560 * dt;
+        if (dir) basket.tx += dir * 720 * dt;
         basket.tx = Math.min(Math.max(basket.tx, basket.w / 2), W - basket.w / 2);
         basket.x += (basket.tx - basket.x) * Math.min(1, dt * 18);
         if (mode === "play") {
           spawnIn -= dt;
           if (spawnIn <= 0) {
             spawn();
-            if (Math.random() < Math.min(0.5, words * 0.06)) spawn(); // 進むほど同時に落ちる文字が増える
-            spawnIn = Math.max(0.36, 1.05 - words * 0.06) * (0.8 + Math.random() * 0.4);
+            // 進むほど同時に落ちる文字が増える（2つ目・3つ目は少し上から出して重なりにくくする）
+            if (Math.random() < Math.min(0.75, 0.3 + words * 0.07)) spawn(S * 1.2);
+            if (Math.random() < Math.min(0.4, words * 0.05)) spawn(S * 2.4);
+            spawnIn = Math.max(0.24, 0.62 - words * 0.04) * (0.8 + Math.random() * 0.4);
           }
           const by = byOf();
           for (const it of items) {
@@ -36956,7 +36961,10 @@ draw();
       window.addEventListener("focus", () => updateTyping());
       window.addEventListener("blur", () => updateTyping(false));
       window.addEventListener("pagehide", () => updateTyping(false));
-      setInterval(() => { if (typingRoomId) updateTyping(); }, 5000);
+      // blur や visibilitychange が届かない場合（ブラウザ・OS によっては別ウィンドウへの切り替えで来ない）も、1 秒以内に「入力中」を消す。
+      // 書き込むのは状態が変わったときと TYPING_BEAT ごとだけなので、間隔を短くしても書き込みは増えない
+      setInterval(() => { if (typingRoomId) updateTyping(); }, 1000);
+      document.addEventListener("freeze", () => updateTyping(false)); // スマホでアプリを切り替えて止められたとき
       // カーソルを動かしたら候補を出し直す・入力欄から離れたら閉じる
       input.addEventListener("click", updateMentionBox);
       input.addEventListener("keyup", (e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) updateMentionBox(); });
