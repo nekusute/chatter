@@ -15772,8 +15772,8 @@ draw();
       <li>三麻・2人麻雀では、四風連打・四家立直の途中流局はありません。流局のノーテン罰符は、4人打ちと同じく合計 3000点を聴牌した人で分けます。</li>
       <li>1局清算は、毎局 25000点から始めて、その局の点の増減だけで精算します（ウマ・オカなし）。流局で残った立直棒は持ち主に戻ります。</li>
       <li>途中流局：九種九牌・四風連打・四家立直・四槓散了。流局のノーテン罰符は 3000点。</li>
-      <li>メダルは「1000点 = レートの枚数」で動きます（レートは管理者が決めます）。局が終わるたびにその時点の点数で精算し、東風戦・半荘戦の終わりに順位ウマ・オカの分を足します。</li>
-      <li>始めるには保証金（レート × 80枚）以上のメダルが必要です。負けが保証金に届いたら、そこで打ち止めです。CPU戦で負けたメダルは銀行に入ります。</li>
+      <li>点数は「100点 = 10コイン」分のメダルで動きます（メダル1枚が10コインなら 1000点 = 10枚）。局が終わるたびにその時点の点数で精算し、東風戦・半荘戦の終わりに順位ウマ・オカの分を足します。</li>
+      <li>始めるには保証金（管理者が決めた枚数）以上のメダルが必要です。負けが保証金に届いたら、そこで打ち止めです。CPU戦で負けたメダルは銀行に入ります。</li>
       <li>牌をタップすると上がり、もう一度タップで捨てます。立直は「リーチ」を押してから捨てる牌を選びます。</li>
       <li>みんなで打つ：卓を作った人（ホスト）の画面で対局が進みます。空いた席と、抜けた人の席は CPU が打ちます。時間内に操作しないと自動で打ちます。</li>
     </ul>
@@ -16843,13 +16843,15 @@ draw();
 
   // ---------- メダル（ほかのカジノと共通。増減は slot-sync で知らせる） ----------
   const DEPOSIT_X = 80, LEND_CHOICES = [50, 100, 200, 500, 1000];
-  const RATES = [1, 5, 10, 50, 100, 1000];
+  // 100点 = 10コイン（1000点 = 100コイン）。1000点あたりのメダル = 100 ÷ メダル1枚のコイン（アプリの mjCreate・firestore.rules の match /mahjong と合わせる）
+  const COINS_PER_1000 = 100;
   let coins = embedded ? 0 : 100000, credit = embedded ? 0 : 5000, known = credit;
-  let ready = !embedded, casinoOn = true, busy = false, coinPerMedal = 10, mjRate = 10;
+  let ready = !embedded, casinoOn = true, busy = false, coinPerMedal = 10, mjRate = 10, mjDeposit = 800;
   let me = embedded ? null : { id: 'me', name: 'あなた' };
   function addMedals(d) { if (!d) return; credit = Math.max(0, credit + d); known = Math.max(0, known + d); if (embedded) send('slot-sync', { delta: d }); updateWallet(); }
   function adopt(m) { credit = Math.max(0, credit + m - known); known = m; }
-  const depositFor = (rate) => rate * DEPOSIT_X;
+  // 保証金：卓に書いた枚数（古い卓はレート × 80）。CPU戦はいまの管理者の設定
+  const depositOf = (r) => (Number.isInteger(r.deposit) && r.deposit > 0 ? r.deposit : r.rate * DEPOSIT_X);
   function updateWallet() {
     $('walletVal').textContent = fmt(credit);
     $('walletLabel').textContent = S && S.deposit && S.mySeat >= 0 && !S.ended ? `メダル（保証金 ${fmt(S.deposit)}）` : 'メダル';
@@ -16999,8 +17001,8 @@ draw();
     $('halfSmall').textContent = `東南${nPlayers * 2}局`;
     $('menuSub').textContent = N_SUBS[nPlayers];
     $('cpuList').querySelectorAll('span').forEach((x, i) => { x.hidden = i >= nPlayers - 1; });
-    const dep = depositFor(mjRate);
-    $('rateText').innerHTML = `レート：1000点 = <b>${fmt(mjRate)}</b> メダル<br>保証金：<b>${fmt(dep)}</b> メダル（始めるのに必要な枚数）`;
+    const dep = mjDeposit;
+    $('rateText').innerHTML = `レート：100点 = <b>10</b> コイン（1000点 = <b>${fmt(mjRate)}</b> メダル）<br>保証金：<b>${fmt(dep)}</b> メダル（始めるのに必要な枚数）`;
     const can = ready && casinoOn && credit >= dep;
     $('cpuBtn').disabled = !can || !!myRoom;
     const note = $('menuNote');
@@ -17020,7 +17022,7 @@ draw();
       const host = r.host === me.id;
       const humans = r.seats.filter(Boolean).length;
       box.innerHTML = `
-        <div class="room" style="margin-bottom:8px"><div class="rn"><b>${esc(r.name)}</b><small>${N_NAMES[roomN(r)]} ・ ${LEN_NAMES[r.len]} ・ 1000点 = ${fmt(r.rate)}メダル ・ 保証金 ${fmt(depositFor(r.rate))}</small></div></div>
+        <div class="room" style="margin-bottom:8px"><div class="rn"><b>${esc(r.name)}</b><small>${N_NAMES[roomN(r)]} ・ ${LEN_NAMES[r.len]} ・ 1000点 = ${fmt(r.rate)}メダル ・ 保証金 ${fmt(depositOf(r))}</small></div></div>
         <div class="seats">${r.seats.map((u, i) => `<div class="seat ${u ? 'taken' : ''}">${u ? `${u === r.host ? '👑 ' : ''}${esc(r.names[u] || u)}` : `空き席（CPU）`}</div>`).join('')}</div>
         <div class="row">
           <button class="chip-btn gray" type="button" id="leaveRoomBtn">${host ? '卓をたたむ' : '抜ける'}</button>
@@ -17035,11 +17037,11 @@ draw();
     box.innerHTML = `
       <div class="rooms">${list.length ? list.map((r) => {
         const n = r.seats.filter(Boolean).length;
-        const enough = credit >= depositFor(r.rate);
+        const enough = credit >= depositOf(r);
         return `<div class="room"><div class="rn"><b>${esc(r.name)}</b><small>${N_NAMES[roomN(r)]} ・ ${LEN_NAMES[r.len] || ''} ・ ${n}/${r.seats.length}人 ・ 1000点 = ${fmt(r.rate)}メダル</small></div>
           <button class="chip-btn" type="button" data-join="${esc(r.id)}" ${n >= r.seats.length || !enough || !casinoOn ? 'disabled' : ''}>${enough ? '入る' : 'メダル不足'}</button></div>`;
       }).join('') : '<p class="note">いま待っている卓はありません</p>'}</div>
-      <button class="chip-btn" type="button" id="createRoomBtn" style="width:100%;padding:10px" ${!casinoOn || credit < depositFor(mjRate) ? 'disabled' : ''}>卓を作る（${N_NAMES[nPlayers]}・${LEN_NAMES[len]}）</button>`;
+      <button class="chip-btn" type="button" id="createRoomBtn" style="width:100%;padding:10px" ${!casinoOn || credit < mjDeposit ? 'disabled' : ''}>卓を作る（${N_NAMES[nPlayers]}・${LEN_NAMES[len]}）</button>`;
     box.querySelectorAll('[data-join]').forEach((b) => (b.onclick = () => { b.disabled = true; send('mj-join', { tid: b.dataset.join }); }));
     $('createRoomBtn').onclick = () => { $('createRoomBtn').disabled = true; send('mj-create', { len, n: nPlayers }); };
   }
@@ -17048,12 +17050,12 @@ draw();
   $('cpuBtn').addEventListener('click', startLocal);
 
   // ---------- 対局を始める ----------
-  function baseSession(kind, rate) {
-    return { kind, rate, deposit: depositFor(rate), sent: 0, bank: 0, done: [], seen: '', ended: false, broke: false, mySeat: 0, timers: [] };
+  function baseSession(kind, rate, deposit) {
+    return { kind, rate, deposit, sent: 0, bank: 0, done: [], seen: '', ended: false, broke: false, mySeat: 0, timers: [] };
   }
   function startLocal() {
-    if (!ready || !casinoOn || credit < depositFor(mjRate) || S) return;
-    S = baseSession('local', mjRate);
+    if (!ready || !casinoOn || credit < mjDeposit || S) return;
+    S = baseSession('local', mjRate, mjDeposit);
     S.G = MJ.newGame(len, nPlayers);
     S.mySeat = 0;
     const cpus = CPU.slice(0, nPlayers - 1);
@@ -17496,7 +17498,7 @@ draw();
 
   // ---------- みんなで打つ（ホスト） ----------
   function startHost(r) {
-    if (S || credit < depositFor(r.rate)) return;
+    if (S || credit < depositOf(r)) return;
     const seats = r.seats.slice();
     S = baseSession('host', r.rate);
     S.tid = r.id; S.len = r.len; S.n = roomN(r);
@@ -17736,7 +17738,7 @@ draw();
         <tr><td class="yn">役満（13翻〜）</td><td>32,000点</td><td>48,000点</td></tr></table>
       <p>1〜4翻は「符」（手の形でつく細かい点）によって少し変わります（表は30符のとき）。ツモで和了ると、全員から分けて受け取ります。</p>
       <h3>メダルの動き</h3>
-      <p>1000点 = レートの枚数（いまのレートはメニューに表示）。たとえばレート10なら、8,000点の満貫で約80枚です。東風戦・半荘戦は、最後に順位に応じたウマ（+20 / +10 / −10 / −20）とトップのオカ（+20）が加わります（三麻・2人麻雀のウマは「この卓のルール」に）。</p>
+      <p>100点 = 10コイン分のメダルです（1000点あたりの枚数はメニューに表示）。たとえばメダル1枚が10コインなら、8,000点の満貫で80枚（800コイン分）です。東風戦・半荘戦は、最後に順位に応じたウマ（+20 / +10 / −10 / −20）とトップのオカ（+20）が加わります（三麻・2人麻雀のウマは「この卓のルール」に）。</p>
       <h3>親と子</h3>
       <p>名前の横の丸が赤い「東」の人が親です。親は点数が1.5倍になり、和了るか聴牌で流局すると、もう一度親を続けられます（連荘）。</p>`;
   }
@@ -17764,7 +17766,8 @@ draw();
     if (m.type === 'theme') { document.documentElement.classList.toggle('dark', !!m.dark); return; }
     if (m.type === 'slot-config') {
       coinPerMedal = m.rate; coins = m.coins; casinoOn = m.on;
-      if (RATES.includes(m.mjRate)) mjRate = m.mjRate;
+      if ([5, 10, 20, 50, 100].includes(m.rate)) mjRate = COINS_PER_1000 / m.rate;
+      if (Number.isInteger(m.mjDeposit) && m.mjDeposit > 0) mjDeposit = m.mjDeposit;
       if (m.me) me = m.me;
       if (Number.isInteger(m.medals)) {
         if (!ready) { credit = m.medals; known = m.medals; ready = true; }
@@ -23392,7 +23395,7 @@ draw();
     // カジノのゲームに設定を送る。id を渡したときはそのゲームだけに、いまのメダルの枚数も送る（開いたとき・再開したとき）
     function sendSlotConfig(id = null) {
       if (!state.walletLoaded) return;
-      const msg = { type: "slot-config", setting: adminSettings.slotSetting, rate: slotRate(), coins: walletCoins(), on: adminSettings.slotOn, capLeft: slotCapLeft(), mjRate: adminSettings.mahjongRate };
+      const msg = { type: "slot-config", setting: adminSettings.slotSetting, rate: slotRate(), coins: walletCoins(), on: adminSettings.slotOn, capLeft: slotCapLeft(), mjDeposit: adminSettings.mahjongDeposit };
       if (id) { if (gameFrames.get(id)?.loaded) postToGame(id, { ...msg, medals: slotMedals(), chin: chinCoins(), me: state.me ? { id: state.me.id, name: state.me.name } : null }); if (id === "numa") { watchNumaBank(true); sendNumaConfig(id); } return; }
       for (const [gid, e] of gameFrames) if (isCasino(gid) && e.loaded) postToGame(gid, msg);
       if (gameFrames.get("numa")?.loaded) sendNumaConfig("numa"); // slotRate・slotOn が変わると払い額・沼の状態も変わる
@@ -25578,14 +25581,16 @@ draw();
     // progress：まだ記録していない途中のスコア（「最初から」で消すときに記録する）
     // ============================================================
     // 賭け麻雀の「みんなで打つ」卓（mahjong/{tid}。firestore.rules の match /mahjong と合わせる）
-    // 卓 = { name, host, status: lobby|playing|ended|abandoned, len: one|east|half, rate（1000点のメダル。作ったときの admin/settings の mahjongRate）,
+    // 卓 = { name, host, status: lobby|playing|ended|abandoned, len: one|east|half, rate（1000点のメダル = 100コイン ÷ メダル1枚のコイン。作ったときの slotRate から）,
+    //        deposit（保証金のメダル。作ったときの admin/settings の mahjongDeposit。古い卓には無く、rate × 80）,
     //        n: 人数（4・3・2。古い卓には無く、4人）, seats: [ユーザーID か '' を n 個], names: { ユーザーID: 名前 }, createdAt, updatedAt, startedAt }
     // state/pub = { j: 公開の状態（JSON）, at }：ホストだけが書く / hands/{ユーザーID} = { j, at }：ホストが書き、本人とホストだけが読める
     // acts/{ユーザーID} = { j: { dk, a }（JSON）, at }：本人が書き、本人とホストが読む
     // ゲーム（iframe）は Firestore を使えないので、アプリが読み書きを中継する（ゲームが mj-* を送り、アプリが mj-rooms / mj-pub / mj-priv / mj-act などを返す）。
     // 対局はホストの画面で進み、メダルの精算は各自の画面で、自分の席の点数から行う（このブラウザの localStorage に、精算した分を覚えておく）
     // ============================================================
-    const MJ_ID = "mahjong", MJ_LIST_MS = 30 * 60000, MJ_RATES = [1, 5, 10, 50, 100, 1000];
+    // MJ_DEPOSITS：保証金の選べる枚数（firestore.rules の admin/settings の mahjongDeposit と合わせる）。100点 = 10コイン（ゲームの COINS_PER_1000 と合わせる）
+    const MJ_ID = "mahjong", MJ_LIST_MS = 30 * 60000, MJ_DEPOSITS = [100, 200, 500, 800, 1000, 2000, 5000, 10000, 50000, 100000], MJ_COINS_PER_1000 = 100;
     const mj = { listUnsub: null, rooms: [], subs: new Map(), writing: null, queued: null };
     const mjRef = (tid) => doc(db, "mahjong", tid);
     const mjLedgerKey = () => `chatter.mjLedger.${state.me?.id}`;
@@ -25596,7 +25601,7 @@ draw();
       const ids = new Set(mj.rooms.map((r) => r.id));
       const all = mjLedgers();
       const ledgers = Object.fromEntries(Object.entries(all).filter(([k]) => ids.has(k)));
-      mjPost({ type: "mj-rooms", rooms: mj.rooms.map((r) => ({ id: r.id, name: r.name, host: r.host, status: r.status, len: r.len, n: r.n || 4, rate: r.rate, seats: r.seats, names: r.names })), ledgers });
+      mjPost({ type: "mj-rooms", rooms: mj.rooms.map((r) => ({ id: r.id, name: r.name, host: r.host, status: r.status, len: r.len, n: r.n || 4, rate: r.rate, deposit: r.deposit, seats: r.seats, names: r.names })), ledgers });
     }
     function mjWatch(on) {
       if (!on) { mj.listUnsub?.(); mj.listUnsub = null; return; }
@@ -25622,7 +25627,7 @@ draw();
         if (mjMine()) throw new Error("参加中の卓があります。先に抜けてください");
         const name = `${state.me.name}の卓`.slice(0, 30);
         await setDoc(doc(collection(db, "mahjong")), {
-          name, host: state.me.id, status: "lobby", len, n, rate: adminSettings.mahjongRate,
+          name, host: state.me.id, status: "lobby", len, n, rate: MJ_COINS_PER_1000 / slotRate(), deposit: adminSettings.mahjongDeposit,
           seats: [state.me.id, ...Array(n - 1).fill("")], names: { [state.me.id]: state.me.name.slice(0, 30) },
           createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
@@ -33174,7 +33179,7 @@ draw();
     // slotCap：1日に精算で増やせるコインの上限（0 は上限なし。無ければ 20000）
     // slotCapOffUntil：この時刻（ミリ秒）まで1日の上限を一時的に無くす（0 か過ぎていれば slotCap のとおり）
     // loanInterest：銀行の借金の、1時間ごとの利率（%。無ければ 5）。貸すときにその借金の interest に写す（貸したあとに変えても、その借金の利率は変わらない）
-    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, gameCoinBoost: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0, loanInterest: 5, werewolfOn: true, mahjongRate: 10 };
+    let adminSettings = { signupOpen: true, readReceipts: true, hideOnline: false, longText: true, rawImage: true, adminScores: true, gameCoinBoost: true, slotOn: true, slotSetting: 2, slotRate: 10, slotCap: 20000, slotCapOffUntil: 0, loanInterest: 5, werewolfOn: true, mahjongDeposit: 800 };
     let capOffTimer = 0; // 一時的に無くした上限が元に戻る時刻に、ゲームと管理者メニューを更新する
     function slotCapOff() { return adminSettings.slotCapOffUntil > Date.now(); }
     const maxText = () => (adminSettings.longText ? MAX_TEXT_LONG : MAX_TEXT_SHORT);
@@ -33201,7 +33206,7 @@ draw();
             slotCap: SLOT_CAPS.includes(d?.slotCap) ? d.slotCap : 20000,
             slotCapOffUntil: ms(d?.slotCapOffUntil),
             loanInterest: LOAN_INTERESTS.includes(d?.loanInterest) ? d.loanInterest : 5,
-            mahjongRate: MJ_RATES.includes(d?.mahjongRate) ? d.mahjongRate : 10,
+            mahjongDeposit: MJ_DEPOSITS.includes(d?.mahjongDeposit) ? d.mahjongDeposit : 800,
           });
         },
         (e) => console.warn(e), // 読めないときは既定の設定（募集中・既読を表示）のまま
@@ -33359,8 +33364,8 @@ draw();
               <label class="text-xs text-slate-500">1日の上限
                 <select name="cap" class="input mt-1 py-1.5">${SLOT_CAPS.map((c) => `<option value="${c}" ${adminSettings.slotCap === c ? "selected" : ""}>${c ? `+${c.toLocaleString()}` : "なし"}</option>`).join("")}</select></label>
             </div>
-            <label class="block text-xs text-slate-500">賭け麻雀のレート（1000点あたりのメダル）
-              <select name="mjrate" class="input mt-1 py-1.5">${MJ_RATES.map((r) => `<option value="${r}" ${adminSettings.mahjongRate === r ? "selected" : ""}>1000点 = ${r.toLocaleString()}枚（保証金 ${(r * 80).toLocaleString()}枚）</option>`).join("")}</select></label>
+            <label class="block text-xs text-slate-500">賭け麻雀の保証金（始めるのに必要なメダル・負けの上限。点数は100点 = 10コイン分）
+              <select name="mjdep" class="input mt-1 py-1.5">${MJ_DEPOSITS.map((r) => `<option value="${r}" ${adminSettings.mahjongDeposit === r ? "selected" : ""}>${r.toLocaleString()}枚</option>`).join("")}</select></label>
             <div id="admin-capoff" class="rounded-xl bg-white ring-1 ring-slate-100 p-3"></div>
             <p class="${adminNoteCls()} text-xs text-slate-400 leading-relaxed">設定は払い戻しの多さで、（ ）は賭けたメダルのうち戻ってくる割合の目安です。スロット2台・ハイアンドロー・コイントス・マインズ・メダルプッシャーに使います（メダルプッシャーの設定0は約75%。ポーカーは設定によらず約97%）。100% を超えると、遊ぶほどコインが増えます。メダル1枚のコイン数を変えると、すでにメダルを持っている人も含めて、すぐに新しい値で借りる・精算するようになります（持っているメダルの値打ちも変わります）。銀行の借金は、借りたときの値のままです。「1日の上限」は、1日（日本時間）に精算で増やせるコイン（精算 − 借りた分）の上限です。上限を一時的に無くした間に精算した分も、その日の合計に数えます。</p>
             <button type="submit" class="btn-primary w-full">カジノの設定を保存</button>
@@ -33507,11 +33512,11 @@ draw();
     }
     async function saveSlotSettings(fd) {
       if (!isAdmin() || !adminKey) return;
-      const slotSetting = Number(fd.get("setting")), slotRate = Number(fd.get("rate")), slotCap = Number(fd.get("cap")), mahjongRate = Number(fd.get("mjrate"));
-      if (!(Number.isInteger(slotSetting) && slotSetting >= 0 && slotSetting <= 6) || !SLOT_RATES.includes(slotRate) || !SLOT_CAPS.includes(slotCap) || !MJ_RATES.includes(mahjongRate)) return;
-      await adminWrite(adminKey, { settings: { slotSetting, slotRate, slotCap, mahjongRate } });
-      applySettings({ ...adminSettings, slotSetting, slotRate, slotCap, mahjongRate });
-      toast(`カジノを 設定${slotSetting}・1枚${slotRate}コイン・上限${slotCap ? slotCap.toLocaleString() : "なし"}・麻雀は1000点${mahjongRate.toLocaleString()}枚 にしました`);
+      const slotSetting = Number(fd.get("setting")), slotRate = Number(fd.get("rate")), slotCap = Number(fd.get("cap")), mahjongDeposit = Number(fd.get("mjdep"));
+      if (!(Number.isInteger(slotSetting) && slotSetting >= 0 && slotSetting <= 6) || !SLOT_RATES.includes(slotRate) || !SLOT_CAPS.includes(slotCap) || !MJ_DEPOSITS.includes(mahjongDeposit)) return;
+      await adminWrite(adminKey, { settings: { slotSetting, slotRate, slotCap, mahjongDeposit } });
+      applySettings({ ...adminSettings, slotSetting, slotRate, slotCap, mahjongDeposit });
+      toast(`カジノを 設定${slotSetting}・1枚${slotRate}コイン・上限${slotCap ? slotCap.toLocaleString() : "なし"}・麻雀の保証金${mahjongDeposit.toLocaleString()}枚 にしました`);
     }
 
     // 1日の上限を一時的に無くす。決めた時刻（slotCapOffUntil）が来ると、だれも何もしなくても元の上限に戻る
