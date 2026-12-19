@@ -21082,7 +21082,7 @@ draw();
         <div class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 divide-y divide-slate-100">${rows.join("")}</div>
       </section>`;
 
-    // キーボード：メッセージを送るキー。このブラウザの localStorage に保存（トークと人狼のチャットで使う。掲示板は Ctrl + Enter のまま）
+    // キーボード：メッセージを送るキー。このブラウザの localStorage に保存（トーク・掲示板・人狼のチャットで使う）
     // スマホは「Enter で送信」でも Enter は改行（送信は送信ボタン）。ほかの方式は外付けキーボード向けにスマホでも効く
     const SEND_KEY_KEY = "chatter:sendKey";
     const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -21111,15 +21111,238 @@ draw();
       if (mode === "enter") store.remove(SEND_KEY_KEY);
       else store.set(SEND_KEY_KEY, mode);
       toast(`送信キー：${SEND_KEY_MODES().find(([k]) => k === sendKeyMode())[1]}`);
+      renderBoardHint();
+    }
+    // 掲示板の書き込み欄の下の案内（送信キーに合わせる。スマホで Enter が改行のときや、送信ボタンだけのときは出さない）
+    function renderBoardHint() {
+      const el = document.querySelector(".board-pc-hint");
+      if (!el) return;
+      const mode = sendKeyMode();
+      const key = mode === "ctrl" ? `${isMac() ? "⌘" : "Ctrl"} + Enter` : mode === "shift" ? "Shift + Enter" : "Enter";
+      el.textContent = `${key} で書き込み`;
+      el.hidden = mode === "button" || (mode === "enter" && !isPC());
+    }
+    // 日本語入力の変換中・変換確定直後の Enter か（Safari は変換終了後に keyCode 229 の keydown を出すため、変換終了時刻も見る）
+    let lastCompositionEndAt = 0;
+    document.addEventListener("compositionend", () => { lastCompositionEndAt = performance.now(); }, true);
+    const imeEnter = (e) => e.isComposing || (e.keyCode === 229 && performance.now() - lastCompositionEndAt < 100);
+    // Enter が押されたか（Chrome + Microsoft IME は IME が処理した Enter の key を "Process" にすることがあるので code でも見る）
+    const enterPressed = (e) => e.key === "Enter" || (e.key === "Process" && (e.code === "Enter" || e.code === "NumpadEnter"));
+    // 複数行の入力欄（掲示板・人狼のチャット）の Enter：送信キーなら send()、Ctrl / ⌘ / Alt + Enter は改行を入れる
+    function multilineEnter(e, input, send) {
+      if (imeEnter(e) || !enterPressed(e)) return;
+      if (isSendKey(e, true)) { e.preventDefault(); send(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        e.preventDefault();
+        input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+        input.dispatchEvent(new Event("input"));
+      }
     }
     const sendKeyControl = () => `
       <div class="px-4 py-3">
         <div class="text-sm font-semibold text-slate-800">送信キー</div>
-        <div class="text-xs text-slate-400 leading-relaxed mt-0.5">メッセージを送るキーです。送らないほうの押し方（Ctrl + Enter など）で改行します。スマホでは「Enter で送信」でも Enter は改行です（このブラウザに保存されます）</div>
+        <div class="text-xs text-slate-400 leading-relaxed mt-0.5">トーク・掲示板・人狼のチャットでメッセージを送るキーです。送らないほうの押し方（Ctrl + Enter など）で改行します。スマホでは「Enter で送信」でも Enter は改行です（このブラウザに保存されます）</div>
         <select id="send-key-select" aria-label="送信キー" class="mt-3 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/15">
           ${SEND_KEY_MODES().map(([k, label]) => `<option value="${k}"${k === sendKeyMode() ? " selected" : ""}>${label}</option>`).join("")}
         </select>
       </div>`;
+
+    // ショートカットキー：設定で割り当てを変えられる（このブラウザの localStorage に { id: "Ctrl+Shift+F" など } で保存。"" は割り当てなし）
+    // 組み合わせの書き方は shortcutCombo() の戻り値。Ctrl と ⌘ は同じ扱い（表示だけ Mac は ⌘・Option にする）
+    const SHORTCUTS_KEY = "chatter:shortcuts";
+    const SHORTCUTS = [
+      { id: "focus", label: "メッセージの入力欄へ移動", def: "/" },
+      { id: "edit-last", label: "直前の自分のメッセージを編集", desc: "空の入力欄で押す", def: "ArrowUp" },
+      { id: "search", label: "トーク内を検索", def: "Ctrl+Shift+F" },
+      { id: "bottom", label: "最新のメッセージまでスクロール", def: "Alt+End" },
+      { id: "stickers", label: "スタンプの一覧を開く・閉じる", def: "Alt+S" },
+      { id: "prev-room", label: "一覧の1つ上のトークへ", def: "Alt+ArrowUp" },
+      { id: "next-room", label: "一覧の1つ下のトークへ", def: "Alt+ArrowDown" },
+      { id: "next-unread", label: "次の未読のトークへ", def: "Alt+Shift+ArrowDown" },
+      { id: "tab-talk", label: "トークのタブ", def: "Alt+1" },
+      { id: "tab-board", label: "掲示板のタブ", def: "Alt+2" },
+      { id: "tab-users", label: "ユーザーのタブ", def: "Alt+3" },
+      { id: "tab-groups", label: "グループのタブ", def: "Alt+4" },
+      { id: "tab-stickers", label: "スタンプのタブ", def: "Alt+5" },
+      { id: "tab-games", label: "ゲームのタブ", def: "Alt+6" },
+      { id: "tab-shop", label: "ショップのタブ", def: "Alt+7" },
+      { id: "theme", label: "ダークモードの切り替え", def: "Alt+Shift+D" },
+      { id: "settings", label: "設定を開く", def: "Ctrl+," },
+      { id: "help", label: "ショートカットの一覧を開く", def: "?" },
+    ];
+    const shortcutMap = () => {
+      const saved = store.json(SHORTCUTS_KEY, {});
+      return Object.fromEntries(SHORTCUTS.map((s) => [s.id, typeof saved?.[s.id] === "string" ? saved[s.id] : s.def]));
+    };
+    // キー操作を "Ctrl+Alt+Shift+キー" の形にする（修飾キーだけなら null）
+    // 英字・数字は物理キー（code）で読む（Mac の Option + 数字などで key が別の文字になるため）。記号は key で読み、Ctrl / Alt が無ければ Shift は付けない（"?" など）
+    function shortcutCombo(e) {
+      if (["Control", "Shift", "Alt", "Meta", "Process", "Dead", "Unidentified"].includes(e.key) || !e.key) return null;
+      let key;
+      if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+      else if (/^(Digit|Numpad)[0-9]$/.test(e.code)) key = e.code.slice(-1);
+      else key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      const mod = e.ctrlKey || e.metaKey;
+      const symbol = key.length === 1 && !/[A-Z0-9]/.test(key);
+      return [mod && "Ctrl", e.altKey && "Alt", e.shiftKey && !(symbol && !mod && !e.altKey) && "Shift", key].filter(Boolean).join("+");
+    }
+    const KEY_NAMES = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", " ": "Space", Escape: "Esc" };
+    const shortcutLabel = (combo) => !combo ? "なし" : combo.split("+").map((k) =>
+      k === "Ctrl" && isMac() ? "⌘" : k === "Alt" && isMac() ? "Option" : KEY_NAMES[k] || k).join(" + ");
+    let recordingShortcut = null; // 設定で割り当てを変えているショートカットの id
+
+    function setShortcut(id, combo) {
+      const map = shortcutMap();
+      const other = combo && SHORTCUTS.find((s) => s.id !== id && map[s.id] === combo);
+      if (other) { map[other.id] = ""; toast(`「${other.label}」の割り当てを外しました`); }
+      map[id] = combo;
+      // 既定と同じものは保存しない（既定を変えたときに追従させるため）
+      const diff = Object.fromEntries(SHORTCUTS.filter((s) => map[s.id] !== s.def).map((s) => [s.id, map[s.id]]));
+      if (Object.keys(diff).length) store.set(SHORTCUTS_KEY, JSON.stringify(diff));
+      else store.remove(SHORTCUTS_KEY);
+    }
+
+    const shortcutControl = () => `
+      <div class="px-4 py-3">
+        <div class="flex items-center gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-slate-800">ショートカットキー</div>
+            <div class="text-xs text-slate-400 leading-relaxed mt-0.5">キーをクリックしてから、割り当てたいキーを押します（Esc でやめる、Backspace で割り当てなし）。Ctrl や Alt を使わないキーは、文字の入力欄では効きません（このブラウザに保存されます）</div>
+          </div>
+          <button type="button" id="shortcut-reset" data-action="reset-shortcuts" class="shrink-0 text-xs font-semibold text-indigo-600 hover:underline">元に戻す</button>
+        </div>
+        <div id="shortcut-list" class="mt-3 space-y-1"></div>
+      </div>`;
+
+    function renderShortcutList() {
+      const box = $("#shortcut-list");
+      if (!box) return;
+      const map = shortcutMap();
+      box.innerHTML = SHORTCUTS.map((s) => `
+        <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1 text-xs text-slate-600 leading-snug">${s.label}${s.desc ? `<span class="text-slate-400">（${s.desc}）</span>` : ""}</div>
+          <button type="button" data-action="record-shortcut" data-id="${s.id}" aria-label="${s.label}のキーを変える"
+            class="shrink-0 min-w-[6.5rem] rounded-lg border px-2 py-1 text-xs font-mono transition ${recordingShortcut === s.id
+              ? "border-indigo-400 bg-indigo-50 text-indigo-600 ring-4 ring-indigo-500/15"
+              : `border-slate-200 bg-white hover:border-indigo-300 ${map[s.id] ? "text-slate-700" : "text-slate-400"}`}">${recordingShortcut === s.id ? "キーを押す…" : shortcutLabel(map[s.id])}</button>
+        </div>`).join("");
+      $("#shortcut-reset").hidden = !store.get(SHORTCUTS_KEY);
+    }
+
+    // 割り当ての記録中は、押されたキーを横取りする（ほかのショートカットや Esc でモーダルを閉じる処理に渡さない）
+    window.addEventListener("keydown", (e) => {
+      if (!recordingShortcut) return;
+      if (!$("#shortcut-list")) { recordingShortcut = null; return; }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      if (plain && e.key === "Escape") { recordingShortcut = null; renderShortcutList(); return; }
+      if (plain && (e.key === "Backspace" || e.key === "Delete")) { setShortcut(recordingShortcut, ""); recordingShortcut = null; renderShortcutList(); return; }
+      if (e.isComposing) return;
+      const combo = shortcutCombo(e);
+      if (!combo) return; // 修飾キーだけはまだ待つ
+      if (["Enter", "Tab", " ", "Shift+Tab"].includes(combo)) { toast("このキーは割り当てられません", "error"); return; }
+      setShortcut(recordingShortcut, combo);
+      recordingShortcut = null;
+      renderShortcutList();
+    }, true);
+    // 記録中にほかの場所を押したらやめる
+    document.addEventListener("pointerdown", (e) => {
+      if (recordingShortcut && !e.target.closest?.('[data-action="record-shortcut"]')) { recordingShortcut = null; renderShortcutList(); }
+    }, true);
+
+    function openShortcutHelp() {
+      const map = shortcutMap();
+      const sendLabel = SEND_KEY_MODES().find(([k]) => k === sendKeyMode())[1];
+      const row = (label, keys) => `<div class="flex items-center gap-3 py-1.5"><div class="min-w-0 flex-1 text-sm text-slate-700">${label}</div><kbd class="shrink-0 rounded-md bg-slate-100 ring-1 ring-slate-200 px-2 py-0.5 text-xs font-mono text-slate-600">${keys}</kbd></div>`;
+      openModal(`
+        ${modalHead("ショートカットキー")}
+        <div class="px-6 pb-6">
+          <div class="divide-y divide-slate-100">
+            ${row("メッセージを送る", esc(sendLabel.replace(/（.*）/, "").replace(/ で送信$/, "")))}
+            ${SHORTCUTS.filter((s) => map[s.id]).map((s) => row(s.label + (s.desc ? `<span class="text-xs text-slate-400">（${s.desc}）</span>` : ""), esc(shortcutLabel(map[s.id])))).join("")}
+            ${row("閉じる・トークを抜ける", "Esc")}
+          </div>
+          <button type="button" data-action="settings" class="mt-4 w-full btn-chip justify-center py-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100">設定で割り当てを変える</button>
+        </div>`);
+    }
+
+    // ショートカットの実行。true を返したらキーの既定の動作を止める
+    function runShortcut(id, e) {
+      const room = currentRoom();
+      const input = $("#msg-input");
+      const inputUsable = () => state.activeRoomId && input.offsetParent && !input.disabled; // 送信できないトークでは入力欄が隠れている
+      if (id.startsWith("tab-")) {
+        const tab = id.slice(4);
+        const btn = document.querySelector(`.tab-btn[data-action="tab"][data-tab="${tab}"]`);
+        if (!btn || getComputedStyle(btn).display === "none") return false; // 機能を隠しているタブ
+        btn.click();
+        return true;
+      }
+      switch (id) {
+        case "focus":
+          if (!inputUsable()) return false;
+          input.focus();
+          return true;
+        case "edit-last": {
+          if (e.target !== input || input.value || state.editing || !room) return false;
+          const m = [...state.messages].reverse().find((x) => isMine(x, room) && x.type === "text" && !x.pending);
+          if (!m || !canEditMessage(m, room)) return false;
+          startEdit(m.id);
+          return true;
+        }
+        case "search":
+          if (!state.activeRoomId || !msgSearch) return false;
+          openMsgSearch();
+          return true;
+        case "bottom":
+          if (!state.activeRoomId) return false;
+          scrollToBottom();
+          return true;
+        case "stickers":
+          if (!inputUsable()) return false;
+          toggleStickerBox();
+          return true;
+        case "prev-room":
+        case "next-room":
+        case "next-unread": {
+          if (state.tab !== "talk") setTab("talk");
+          const ids = [...document.querySelectorAll('#list [data-action="open-room"]')].map((b) => b.dataset.id);
+          if (!ids.length) return true;
+          let id2;
+          if (id === "next-unread") {
+            const cur = ids.indexOf(state.activeRoomId);
+            const order = [...ids.slice(cur + 1), ...ids.slice(0, cur + 1)];
+            id2 = order.find((x) => x !== state.activeRoomId && isUnread(state.rooms.find((r) => r.id === x) || {}));
+            if (!id2) { toast("未読のトークはありません"); return true; }
+          } else {
+            const cur = ids.indexOf(state.activeRoomId);
+            const next = cur < 0 ? 0 : cur + (id === "next-room" ? 1 : -1);
+            id2 = ids[Math.max(0, Math.min(ids.length - 1, next))];
+          }
+          if (id2 && id2 !== state.activeRoomId) openRoom(id2, state.rooms.find((r) => r.id === id2) || null);
+          return true;
+        }
+        case "theme": toggleTheme(); return true;
+        case "settings": openSettings(); return true;
+        case "help": openShortcutHelp(); return true;
+      }
+      return false;
+    }
+
+    // ショートカットキーを受け付ける。Ctrl / Alt を使わないキーは文字の入力欄では効かない（「直前の自分のメッセージを編集」は入力欄で使う）
+    document.addEventListener("keydown", (e) => {
+      if (recordingShortcut || e.defaultPrevented || imeEnter(e) || !state.me || !$("#modal-root").hidden) return;
+      const combo = shortcutCombo(e);
+      if (!combo) return;
+      const map = shortcutMap();
+      const s = SHORTCUTS.find((x) => map[x.id] === combo);
+      if (!s) return;
+      const inField = !!e.target.closest?.("input, textarea, select, [contenteditable]");
+      if (inField && s.id !== "edit-last" && !/^(Ctrl|Alt)\+/.test(combo)) return;
+      if (s.id === "edit-last" && e.target !== $("#msg-input")) return;
+      if (runShortcut(s.id, e)) e.preventDefault();
+    });
 
     // テーマカラー（HEX）。このブラウザの localStorage に保存（読み込み時は <head> のスクリプトの applyAccent で適用）
     const ACCENT_KEY = "chatter:accent";
@@ -21198,7 +21421,7 @@ draw();
             accentControl(),
             fontControl(),
           ])}
-          ${settingSection("キーボード", [sendKeyControl()])}
+          ${settingSection("キーボード", [sendKeyControl(), shortcutControl()])}
           ${settingSection("チャット", [
             settingRow("スタンプの候補", "入力欄にスタンプの名前を入れると、名前が部分一致する自分のスタンプを候補に表示します（このブラウザに保存されます）",
               `<button type="button" id="sticker-suggest-toggle" data-action="toggle-sticker-suggest" class="switch" role="switch" aria-checked="${stickerSuggestEnabled()}" aria-label="スタンプの候補"><span class="switch-knob"></span></button>`),
@@ -21221,6 +21444,8 @@ draw();
       renderNotifySettings();
       renderAccentControls();
       renderFontControl();
+      recordingShortcut = null;
+      renderShortcutList();
     }
 
     // ============================================================
@@ -36056,9 +36281,7 @@ draw();
           </div>`;
         const input = $("#ww-input");
         input.addEventListener("keydown", (e) => {
-          if (e.isComposing || e.key !== "Enter") return;
-          if (isSendKey(e)) { e.preventDefault(); wwSend(); return; } // 送信キーは設定（キーボード）で選ぶ
-          if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end"); input.dispatchEvent(new Event("input")); }
+          multilineEnter(e, input, wwSend); // 送信キーは設定（キーボード）で選ぶ
         });
         $("#ww-form").addEventListener("submit", (e) => { e.preventDefault(); wwSend(); });
       }
@@ -36562,6 +36785,8 @@ draw();
       "toggle-pc-bg": () => { store.set(PC_BG_KEY, pcBgOnly() ? "off" : "on"); renderNotifySettings(); toast(pcBgOnly() ? "タブを見ていないときだけ PC の通知を出します" : "タブを見ているときも PC の通知を出します"); },
       "settings": () => openSettings(),
       "toggle-theme": () => toggleTheme(),
+      "record-shortcut": (el) => { recordingShortcut = recordingShortcut === el.dataset.id ? null : el.dataset.id; renderShortcutList(); },
+      "reset-shortcuts": () => { recordingShortcut = null; store.remove(SHORTCUTS_KEY); renderShortcutList(); toast("ショートカットキーを元に戻しました"); },
       "set-font": (el) => setAppFont(el.dataset.font),
       "toggle-sticker-suggest": () => toggleStickerSuggest(),
       "accent-preset": (el) => setAccent(el.dataset.color),
@@ -36816,13 +37041,7 @@ draw();
         // チャットを開いていて文字の入力欄にフォーカスしていなければ、Esc でチャットを抜ける（PC は「Chatter へようこそ」、スマホは一覧に戻る）
         if (e.key === "Escape" && !e.defaultPrevented && state.activeRoomId && !e.target.closest?.("input, textarea, select, [contenteditable]")) { exitRoom(); return; }
         if (e.key === "Escape" && !e.defaultPrevented && state.activeGameId && !e.target.closest?.("input, textarea, select, [contenteditable]")) { exitGame(); return; }
-        // チャットを開いていて文字の入力欄にフォーカスしていなければ、/ でメッセージの入力欄にフォーカスする（/ は入力しない）
-        if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && $("#modal-root").hidden && state.activeRoomId
-            && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
-          const input = $("#msg-input");
-          if (input.offsetParent && !input.disabled) { e.preventDefault(); input.focus(); } // 送信できないトークでは入力欄が隠れている
-          return;
-        }
+        // メッセージの入力欄へ移動（既定は /）などのショートカットキーは「設定」の SHORTCUTS（設定で割り当てを変えられる）
         if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"]')) { e.preventDefault(); e.target.click(); }
       });
 
@@ -37072,14 +37291,12 @@ draw();
         // Enter・Shift + Enter はテキストエリアの既定の動作で改行
       });
       $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
-      // 掲示板の書き込み欄：Enter は改行、Ctrl（Mac は ⌘）+ Enter で書き込む
+      // 掲示板の書き込み欄：送信キーは設定（キーボード）で選ぶ（トークと同じ）
       $("#board-composer").addEventListener("submit", (e) => { e.preventDefault(); boardSend(); });
       $("#board-input").addEventListener("input", boardInputChanged);
-      $("#board-input").addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); boardSend(); }
-      });
+      $("#board-input").addEventListener("keydown", (e) => multilineEnter(e, $("#board-input"), boardSend));
       $("#board-send-btn").addEventListener("mousedown", (e) => e.preventDefault());
-      if (!isPC()) document.querySelectorAll(".board-pc-hint").forEach((el) => { el.hidden = true; });
+      renderBoardHint(); // 掲示板の「〜で書き込み」の案内を送信キーに合わせる
       $("#send-btn").addEventListener("mousedown", (e) => e.preventDefault()); // 送信時にキーボードを閉じない
 
       // メッセージ一覧を最下部までスクロールしたら「新着」ボタンを消す。最上部近くまでスクロールしたら古いメッセージを読み込む
