@@ -21082,6 +21082,45 @@ draw();
         <div class="rounded-2xl bg-slate-50 ring-1 ring-slate-100 divide-y divide-slate-100">${rows.join("")}</div>
       </section>`;
 
+    // キーボード：メッセージを送るキー。このブラウザの localStorage に保存（トークと人狼のチャットで使う。掲示板は Ctrl + Enter のまま）
+    // スマホは「Enter で送信」でも Enter は改行（送信は送信ボタン）。ほかの方式は外付けキーボード向けにスマホでも効く
+    const SEND_KEY_KEY = "chatter:sendKey";
+    const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const SEND_KEY_MODES = () => [
+      ["enter", "Enter で送信（Shift + Enter で改行）"],
+      ["ctrl", `${isMac() ? "⌘" : "Ctrl"} + Enter で送信（Enter で改行）`],
+      ["shift", "Shift + Enter で送信（Enter で改行）"],
+      ["button", "送信ボタンだけで送信（Enter で改行）"],
+    ];
+    const sendKeyMode = () => {
+      const v = store.get(SEND_KEY_KEY);
+      return ["enter", "ctrl", "shift", "button"].includes(v) ? v : "enter";
+    };
+    // この Enter の押し方で送信するか（isEnter は Enter が押されたか。IME の "Process" も含めて呼び出し側で判定する）
+    function isSendKey(e, isEnter = e.key === "Enter") {
+      if (!isEnter || e.altKey) return false;
+      const mod = e.ctrlKey || e.metaKey;
+      switch (sendKeyMode()) {
+        case "ctrl": return mod && !e.shiftKey;
+        case "shift": return e.shiftKey && !mod;
+        case "button": return false;
+        default: return !mod && !e.shiftKey && isPC();
+      }
+    }
+    function setSendKey(mode) {
+      if (mode === "enter") store.remove(SEND_KEY_KEY);
+      else store.set(SEND_KEY_KEY, mode);
+      toast(`送信キー：${SEND_KEY_MODES().find(([k]) => k === sendKeyMode())[1]}`);
+    }
+    const sendKeyControl = () => `
+      <div class="px-4 py-3">
+        <div class="text-sm font-semibold text-slate-800">送信キー</div>
+        <div class="text-xs text-slate-400 leading-relaxed mt-0.5">メッセージを送るキーです。送らないほうの押し方（Ctrl + Enter など）で改行します。スマホでは「Enter で送信」でも Enter は改行です（このブラウザに保存されます）</div>
+        <select id="send-key-select" aria-label="送信キー" class="mt-3 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/15">
+          ${SEND_KEY_MODES().map(([k, label]) => `<option value="${k}"${k === sendKeyMode() ? " selected" : ""}>${label}</option>`).join("")}
+        </select>
+      </div>`;
+
     // テーマカラー（HEX）。このブラウザの localStorage に保存（読み込み時は <head> のスクリプトの applyAccent で適用）
     const ACCENT_KEY = "chatter:accent";
     const ACCENT_PRESETS = ["#4f46e5", "#2563eb", "#0284c7", "#0d9488", "#16a34a", "#ca8a04", "#ea580c", "#e11d48", "#db2777", "#9333ea", "#475569"];
@@ -21159,6 +21198,7 @@ draw();
             accentControl(),
             fontControl(),
           ])}
+          ${settingSection("キーボード", [sendKeyControl()])}
           ${settingSection("チャット", [
             settingRow("スタンプの候補", "入力欄にスタンプの名前を入れると、名前が部分一致する自分のスタンプを候補に表示します（このブラウザに保存されます）",
               `<button type="button" id="sticker-suggest-toggle" data-action="toggle-sticker-suggest" class="switch" role="switch" aria-checked="${stickerSuggestEnabled()}" aria-label="スタンプの候補"><span class="switch-knob"></span></button>`),
@@ -36016,7 +36056,9 @@ draw();
           </div>`;
         const input = $("#ww-input");
         input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing && isPC()) { e.preventDefault(); wwSend(); }
+          if (e.isComposing || e.key !== "Enter") return;
+          if (isSendKey(e)) { e.preventDefault(); wwSend(); return; } // 送信キーは設定（キーボード）で選ぶ
+          if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end"); input.dispatchEvent(new Event("input")); }
         });
         $("#ww-form").addEventListener("submit", (e) => { e.preventDefault(); wwSend(); });
       }
@@ -36881,6 +36923,7 @@ draw();
       });
       document.addEventListener("change", (e) => {
         if (e.target.id === "accent-hex") renderAccentControls(); // 読めない値は今の色に戻す
+        if (e.target.id === "send-key-select") setSendKey(e.target.value); // 設定：送信キー
       });
       document.addEventListener("change", (e) => {
         if (editor && e.target.dataset?.rgb) e.target.value = hexToRgb(editor.color)["rgb".indexOf(e.target.dataset.rgb)]; // 範囲外の値を直す
@@ -37017,17 +37060,16 @@ draw();
         if (e.key === "Escape" && stickerBoxOpen) { e.preventDefault(); e.stopPropagation(); closeStickerBox(); return; }
         if (e.key === "Escape" && state.editing && !state.selectedMsgId) { e.preventDefault(); e.stopPropagation(); cancelEdit(); return; }
         if (e.key === "Escape" && state.replyTo && !state.selectedMsgId) { e.preventDefault(); e.stopPropagation(); cancelReply(); return; }
-        if (!isEnter || e.shiftKey) return; // Shift+Enter = 改行（テキストエリアの既定の動作）
-        if (e.ctrlKey) {
-          // Ctrl+Enter = 改行（既定では何も入らないので、カーソル位置に改行を入れる）
+        if (!isEnter) return;
+        // 送信キーは設定（キーボード）で選ぶ。既定は Enter で送信、スマホは Enter = 改行で送信ボタン（紙飛行機）のみ
+        if (isSendKey(e, isEnter)) { e.preventDefault(); send(); return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) {
+          // Ctrl / ⌘ / Alt + Enter = 改行（既定では何も入らないので、カーソル位置に改行を入れる）
           e.preventDefault();
           input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
           input.dispatchEvent(new Event("input")); // 下書き・高さ・送信ボタン・候補を更新
-          return;
         }
-        if (!isPC()) return; // スマホは Enter = 改行、送信は送信ボタン（紙飛行機）のみ
-        e.preventDefault();
-        send();
+        // Enter・Shift + Enter はテキストエリアの既定の動作で改行
       });
       $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
       // 掲示板の書き込み欄：Enter は改行、Ctrl（Mac は ⌘）+ Enter で書き込む
