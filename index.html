@@ -711,7 +711,7 @@ const firebaseConfig = {
             </p>
           </form>
 
-          <!-- 新規作成（ID自動発行 or 任意指定） -->
+          <!-- 新規作成（IDは自分で決めるのが既定。チェックを外すと自動発行） -->
           <form id="form-signup" novalidate hidden>
             <!-- 管理者が新規ユーザーの募集を停止しているとき -->
             <div id="signup-closed" class="text-center py-4" hidden>
@@ -726,10 +726,10 @@ const firebaseConfig = {
               <input id="signup-name" name="name" class="input" maxlength="30" autocomplete="nickname" placeholder="例: たろう" />
             </div>
             <label class="flex items-center gap-2.5 text-sm text-slate-600 cursor-pointer select-none">
-              <input type="checkbox" id="signup-custom" name="custom" class="w-4 h-4 rounded accent-indigo-600" />
+              <input type="checkbox" id="signup-custom" name="custom" class="w-4 h-4 rounded accent-indigo-600" checked />
               ユーザーIDを自分で決める
             </label>
-            <div id="signup-id-wrap" hidden>
+            <div id="signup-id-wrap">
               <div class="relative">
                 <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-medium">@</span>
                 <input id="signup-id" name="id" class="input pl-9" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="3〜20文字の英小文字・数字・_ -" />
@@ -744,10 +744,10 @@ const firebaseConfig = {
               <input id="signup-password2" name="password2" type="password" class="input" autocomplete="new-password" />
             </div>
             <div id="signup-hint" class="rounded-2xl bg-indigo-50 text-indigo-700 text-xs leading-relaxed px-4 py-3">
-              ユーザーIDは自動で発行されます。発行されたIDとパスワードで、別の端末からも同じアカウントにログインできます。
+              3〜20文字の半角英小文字・数字・「_」「-」が使えます。このIDとパスワードで、別の端末からもログインできます。
             </div>
             <p class="form-error" hidden></p>
-            <button type="submit" id="signup-btn" class="btn-primary w-full">IDを発行してはじめる</button>
+            <button type="submit" id="signup-btn" class="btn-primary w-full">このIDではじめる</button>
             </div>
           </form>
         </div>
